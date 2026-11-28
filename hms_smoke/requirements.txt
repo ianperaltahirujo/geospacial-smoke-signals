@@ -1,0 +1,10 @@
+geopandas>=1.0
+shapely>=2.0
+pyogrio
+pyproj
+pandas>=2.2
+numpy
+pyarrow
+matplotlib
+requests
+pytest
