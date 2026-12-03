@@ -29,3 +29,30 @@ python aqs_pipeline.py
 
 ### Generative AI Use Note
 Generative AI was used in some of the drafting and structuring of `aqs_pipeline.py`.
+
+## Run the Whole Pipeline (`run_pipeline.py`)
+
+```bash
+pip install -r requirements.txt
+python run_pipeline.py --data-root <folder for data and output>
+```
+
+It runs the AQS pipeline, the HMS smoke join, Task 1 and the demo map, and skips
+steps whose outputs already exist (`--force` redoes them). The first run downloads
+about 330 MB from EPA and a few MB from NOAA. Without `--data-root`, files go in
+`data/` and `output/` here, both git-ignored.
+
+## Task 1: PM2.5 Inside vs Outside Smoke Plumes (`task1/`)
+
+Outputs in `output/task1/`:
+- `summary_daily.csv`, `summary_hourly.csv`: medians, Mann-Whitney, Cliff's delta,
+  a bootstrap interval over dates, and inside vs outside at the same date or hour.
+- `by_density.csv`: PM2.5 by highest HMS density class.
+- `integration_value.csv`: where plume status and ground readings disagree.
+- `pm25_inside_vs_outside.png`, `timeline_*.png`: figures.
+- `demo_map.html`: monitors and plumes by day. Needs internet for the base map.
+
+Task 1 reads data only through `task1/data.py`, which joins the AQS and HMS
+outputs directly until the shared merged table exists.
+
+Tests: `python -m pytest task1`
