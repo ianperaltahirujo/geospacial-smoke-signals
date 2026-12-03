@@ -1,0 +1,14 @@
+# Downloaded and generated data. This repo is public.
+data/
+output/
+
+# PurpleAir's terms do not allow its data, or datasets derived from it, in a
+# public repository. These patterns catch copies saved outside data/.
+*.parquet
+*.csv
+.env
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
