@@ -39,7 +39,8 @@ python run_pipeline.py --data-root <folder for data and output>
 
 It runs the AQS pipeline, the HMS smoke join, Task 1 and the demo map, and skips
 steps whose outputs already exist (`--force` redoes them). The first run downloads
-about 330 MB from EPA and a few MB from NOAA. Without `--data-root`, files go in
+about 330 MB from EPA and a few MB from NOAA and took about 18 minutes in our test.
+EPA and NOAA data are public so no key or account is needed. Without `--data-root`, files go in
 `data/` and `output/` here, both git-ignored.
 
 ## Task 1: PM2.5 Inside vs Outside Smoke Plumes (`task1/`)
@@ -56,3 +57,19 @@ Task 1 reads data only through `task1/data.py`, which joins the AQS and HMS
 outputs directly until the shared merged table exists.
 
 Tests: `python -m pytest task1`
+
+## Preliminary Results
+
+Task 1 tables, figures and the demo map from a clean run of the pipeline are saved
+in [`results/`](results/README.md).
+
+## Known Limitations
+
+- PurpleAir isn't in the pipeline yet, so everything here uses only EPA monitors and HMS smoke.
+- There's no merged table yet, so Task 1 joins the AQS and HMS outputs directly.
+- Task 2 isn't in the repo yet.
+- HMS describes smoke in the whole air column and the daily class is the highest one at any time that day, so being under a plume doesn't mean the smoke reached the ground.
+- Monitor days use the Pennsylvania date and HMS files are dated in UTC, which line up during the daytime hours HMS is drawn from.
+- About half of the monitor hours in the periods we study have no smoke status, so the hourly results leave them out.
+- Plumes often cover all of the monitors or none of them, so the overall difference mostly compares smoky days with clear days and the same day comparison only has a few dates to work with.
+- Only 38 monitors reported in June 2023 compared to 51 in August 2025.
