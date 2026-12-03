@@ -73,3 +73,15 @@ in [`results/`](results/README.md).
 - About half of the monitor hours in the periods we study have no smoke status, so the hourly results leave them out.
 - Plumes often cover all of the monitors or none of them, so the overall difference mostly compares smoky days with clear days and the same day comparison only has a few dates to work with.
 - Only 38 monitors reported in June 2023 compared to 51 in August 2025.
+
+
+## Role 3: PurpleAir Sensors & EPA Correction (`purpleair_pipeline.py`)
+
+### Requirements & Setup
+- Requires `PURPLEAIR_API_KEY` environment variable (free read key from `develop.purpleair.com`; never commit keys or PurpleAir data files per PurpleAir ToS §4.3).
+- Packages: `pandas`, `numpy`, `pyarrow`, `geopandas`, `requests`, `matplotlib`.
+
+### How to Run
+```powershell
+$env:PURPLEAIR_API_KEY="YOUR_KEY_HERE"
+python purpleair_pipeline.py
