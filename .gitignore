@@ -6,6 +6,8 @@ output/
 # public repository. These patterns catch copies saved outside data/.
 *.parquet
 *.csv
+# Summary tables built from public EPA and NOAA data only.
+!results/**/*.csv
 .env
 
 __pycache__/
