@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Run the whole pipeline: AQS, HMS smoke join, Task 1 and the demo map.
+"""Run the whole pipeline: AQS, HMS smoke join, Task 1, the demo map and, with a
+PurpleAir key, the sensors.
 
     python run_pipeline.py                     # data and output go in this folder
     python run_pipeline.py --data-root PATH    # or somewhere else
     python run_pipeline.py --force             # redo steps whose output exists
 
-A step is skipped when all of its outputs already exist.
+A step is skipped when all of its outputs already exist. The PurpleAir steps run
+only if PURPLEAIR_API_KEY is set or an earlier pull is cached in the data root.
 """
 from __future__ import annotations
 
@@ -19,23 +21,45 @@ REPO = Path(__file__).resolve().parent
 PROCESSED = "data/processed"
 
 
-def steps(hms_windows):
+def has_purpleair(root: Path, env=os.environ) -> bool:
+    """A key to pull with, or an earlier pull to reuse."""
+    return bool(env.get("PURPLEAIR_API_KEY")) or (
+        root / "data" / "raw" / "purpleair" / "pa_candidate_sensors.csv").exists()
+
+
+def steps(hms_windows, purpleair=False):
     """(name, command, outputs). Commands run from the data root."""
-    join = [str(REPO / "hms_smoke" / "hms_smoke.py"), "join",
-            "--stations", f"{PROCESSED}/stations.parquet",
-            "--data-dir", "data", "--out-dir", PROCESSED]
-    for window in hms_windows:
-        join += ["--window", window]
-    return [
+    def smoke_join(stations, out_dir):
+        command = [str(REPO / "hms_smoke" / "hms_smoke.py"), "join",
+                   "--stations", stations, "--data-dir", "data", "--out-dir", out_dir]
+        for window in hms_windows:
+            command += ["--window", window]
+        return command
+
+    core = [
         ("aqs", [str(REPO / "aqs_pipeline.py")],
          [f"{PROCESSED}/{n}.parquet" for n in ("stations", "aqs_hourly", "aqs_daily")]),
-        ("smoke", join,
+        ("smoke", smoke_join(f"{PROCESSED}/stations.parquet", PROCESSED),
          [f"{PROCESSED}/smoke_exposure.parquet", f"{PROCESSED}/smoke_exposure_hourly.parquet"]),
         ("task1", ["-m", "task1.run", "--processed", PROCESSED, "--out", "output/task1"],
          ["output/task1/summary_daily.csv"]),
         ("map", ["-m", "task1.demo_map", "--processed", PROCESSED, "--hms-data", "data",
                  "--out", "output/task1/demo_map.html"],
          ["output/task1/demo_map.html"]),
+    ]
+    if not purpleair:
+        return core
+    sensor_smoke = f"{PROCESSED}/purpleair_smoke"
+    return core + [
+        ("purpleair", [str(REPO / "purpleair_pipeline.py")],
+         [f"{PROCESSED}/purpleair_{n}.parquet" for n in ("stations", "daily")]),
+        ("purpleair_smoke",
+         smoke_join(f"{PROCESSED}/purpleair_stations.parquet", sensor_smoke),
+         [f"{sensor_smoke}/smoke_exposure.parquet"]),
+        # Kept apart from output/task1 because it holds PurpleAir data.
+        ("sensors", ["-m", "task1.sensors", "--processed", PROCESSED, "--hms-data", "data",
+                     "--out", "output/purpleair"],
+         ["output/purpleair/coverage.csv", "output/purpleair/demo_map_with_purpleair.html"]),
     ]
 
 
@@ -53,7 +77,11 @@ def main(argv=None) -> int:
            "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")]))}
 
     rebuilt = False
-    for name, command, outputs in steps(args.hms_window):
+    purpleair = has_purpleair(root, env)
+    if not purpleair:
+        print("== purpleair: no PURPLEAIR_API_KEY or cached pull, leaving sensors out",
+              flush=True)
+    for name, command, outputs in steps(args.hms_window, purpleair):
         # Anything downstream of a rebuilt step is stale.
         if not (args.force or rebuilt) and all((root / o).exists() for o in outputs):
             print(f"== {name}: outputs exist, skipping", flush=True)

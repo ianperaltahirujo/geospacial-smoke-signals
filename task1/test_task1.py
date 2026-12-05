@@ -2,7 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import run_pipeline
 from task1 import data, query
+from task1 import sensors as sensors_module
 
 
 def table(rows):
@@ -72,3 +74,31 @@ def test_join_daily_rejects_duplicate_smoke_rows():
                           "smoke_incl_light": [True] * 2, "data_status": ["ok"] * 2})
     with pytest.raises(pd.errors.MergeError):
         data.join_daily(aqs, smoke)
+
+
+def test_coverage_counts_only_sensors_away_from_monitors():
+    monitors = table([("m", "2023-06-07", 40, True)]).assign(lat=40.0, lon=-77.0)
+    sensors = table([("near", "2023-06-07", 30, True), ("far", "2023-06-07", 50, True),
+                     ("far", "2023-06-08", 10, pd.NA)])
+    sensors["lat"] = [40.001, 41.0, 41.0]
+    sensors["lon"] = -77.0
+    june = sensors_module.coverage(monitors, sensors).set_index("period").loc["June 2023"]
+    assert (june["sensors_reporting"], june["sensors_beyond_1km_of_a_monitor"]) == (2, 1)
+    assert (june["new_location_days"], june["new_location_days_under_plume"]) == (2, 1)
+    assert june["sensor_days_unknown_smoke"] == 1
+
+
+def test_coverage_with_no_sensors_in_a_period():
+    monitors = table([("m", "2025-08-07", 5, False)]).assign(lat=40.0, lon=-77.0)
+    empty = table([]).assign(lat=[], lon=[])
+    august = sensors_module.coverage(monitors, empty).set_index("period").loc["August 2025"]
+    assert august["sensors_reporting"] == 0 and august["new_location_days"] == 0
+
+
+def test_pipeline_leaves_purpleair_out_without_a_key_or_cache(tmp_path):
+    assert not run_pipeline.has_purpleair(tmp_path, env={})
+    assert run_pipeline.has_purpleair(tmp_path, env={"PURPLEAIR_API_KEY": "x"})
+    names = [name for name, _, _ in run_pipeline.steps([])]
+    assert not any("purpleair" in n or n == "sensors" for n in names)
+    assert [n for n, _, _ in run_pipeline.steps([], True)][-3:] == [
+        "purpleair", "purpleair_smoke", "sensors"]
