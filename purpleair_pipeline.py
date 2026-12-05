@@ -174,7 +174,7 @@ def assign_aqi_category(pm25: pd.Series) -> pd.Series:
 def clean_and_correct(raw_df: pd.DataFrame, sensors_df: pd.DataFrame) -> pd.DataFrame:
     df = raw_df.copy()
     df["time_utc"] = pd.to_datetime(df["time_stamp"], unit="s", utc=True).dt.floor("h")
-    df["date_local"] = df["time_utc"].dt.tz_convert("America/New_York").dt.date
+    df["date_local"] = df["time_utc"].dt.tz_convert("Etc/GMT+5").dt.date
 
     a = pd.to_numeric(df["pm2.5_cf_1_a"], errors="coerce")
     b = pd.to_numeric(df["pm2.5_cf_1_b"], errors="coerce")
