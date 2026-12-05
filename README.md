@@ -91,3 +91,11 @@ in [`results/`](results/README.md).
 ```powershell
 $env:PURPLEAIR_API_KEY="YOUR_KEY_HERE"
 python purpleair_pipeline.py
+```
+
+### Why the Check Uses 1 km Instead of 50 m
+We planned to check the correction against monitors within 50 m like Barkjohn et al. (2021) did, but we didn't find a Pennsylvania sensor that close to a monitor, so the script compares each sensor with its nearest monitor within 1 km. That's a weaker check since the two can be breathing different air, so some of the leftover error comes from the distance and not the sensor, and the results shouldn't be read as collocated ones. The match table still flags which pairs are within 50 m.
+
+![PurpleAir readings against the nearest EPA monitor before and after correction](figures/purpleair_correction_validation.png)
+
+Data from [PurpleAir](https://www.purpleair.com).
