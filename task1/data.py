@@ -13,9 +13,9 @@ import pandas as pd
 SMOKE_COLUMNS = ["density", "smoke_main", "smoke_incl_light", "data_status"]
 
 
-def _smoke(path: Path, time_col: str) -> pd.DataFrame:
+def _smoke(path: Path, time_col: str, source: str = "AQS") -> pd.DataFrame:
     smoke = pd.read_parquet(path)
-    smoke = smoke[smoke["source"] == "AQS"]
+    smoke = smoke[smoke["source"] == source]
     return smoke[["station_id", time_col, *SMOKE_COLUMNS]]
 
 
@@ -53,6 +53,18 @@ def load_hourly(processed) -> pd.DataFrame:
     processed = Path(processed)
     return join_hourly(pd.read_parquet(processed / "aqs_hourly.parquet"),
                        _smoke(processed / "smoke_exposure_hourly.parquet", "hour_utc"))
+
+
+def load_sensor_daily(processed) -> pd.DataFrame:
+    """One row per PurpleAir sensor and local day, with the corrected PM2.5 as
+    pm25_ugm3. Needs the Role 3 outputs and the smoke join run on the sensors.
+    """
+    processed = Path(processed)
+    daily = pd.read_parquet(processed / "purpleair_daily.parquet")
+    daily = daily.rename(columns={"pm25_ugm3": "pm25_raw_ugm3",
+                                  "pm25_corrected": "pm25_ugm3"})
+    return join_daily(daily, _smoke(processed / "purpleair_smoke" / "smoke_exposure.parquet",
+                                    "date", "PurpleAir"))
 
 
 def load_stations(processed) -> pd.DataFrame:

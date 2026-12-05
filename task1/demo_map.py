@@ -78,6 +78,8 @@ PAGE = """<!DOCTYPE html>
  #map{flex:1}
  .legend{background:#fff;padding:8px 10px;border:1px solid #ccc;border-radius:4px;font-size:12px;line-height:18px}
  .legend i{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:1px solid #444}
+ .sensor{border:1px solid #191919;box-sizing:border-box}
+ footer{padding:6px 14px;border-top:1px solid #e7e7e7;font-size:11px;color:#666}
 </style></head><body>
 <header>
  <h1>Smoke Signals</h1>
@@ -88,6 +90,10 @@ PAGE = """<!DOCTYPE html>
  <div id="note"></div>
 </header>
 <div id="map"></div>
+<footer id="disclaimer" hidden>Underlying air quality data utilized by Smoke Signals is sourced
+ from PurpleAir, a network of consumer sensors. Sensors are owned and managed by consumers,
+ therefore PurpleAir does not guarantee data accuracy. All insights and claims are solely made
+ by Smoke Signals.</footer>
 <script>
 const DATA = __DATA__;
 const AQI = {"Good":"#00e400","Moderate":"#ffff00","Unhealthy for Sensitive Groups":"#ff7e00",
@@ -96,7 +102,14 @@ const SMOKE = {"Light":0.18,"Medium":0.34,"Heavy":0.52};
 const map = L.map("map").setView([40.9,-77.6],7);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
   {attribution:"&copy; OpenStreetMap contributors | Smoke: NOAA HMS | Monitors: EPA AQS",opacity:0.55}).addTo(map);
-const smokeLayer = L.layerGroup().addTo(map), monitorLayer = L.layerGroup().addTo(map);
+const smokeLayer = L.layerGroup().addTo(map), monitorLayer = L.layerGroup().addTo(map),
+      sensorLayer = L.layerGroup().addTo(map);
+if (DATA.sensors) {
+  map.attributionControl.addAttribution(
+    'Sensors: <a href="https://www.purpleair.com">Data from PurpleAir</a>, EPA corrected');
+  document.getElementById("disclaimer").hidden = false;
+  map.invalidateSize();
+}
 const legend = L.control({position:"bottomright"});
 legend.onAdd = () => {
   const d = L.DomUtil.create("div","legend");
@@ -104,7 +117,8 @@ legend.onAdd = () => {
     Object.entries(AQI).map(([k,c]) => `<i style="background:${c};border-radius:50%"></i>${k}`).join("<br>") +
     "<br><b>HMS smoke (whole air column)</b><br>" +
     Object.entries(SMOKE).map(([k,o]) => `<i style="background:rgba(60,60,60,${o})"></i>${k}`).join("<br>") +
-    "<br><i style='background:#fff;border-width:3px;border-radius:50%'></i>Thick ring: under Medium/Heavy";
+    "<br><i style='background:#fff;border-width:3px;border-radius:50%'></i>Thick ring: under Medium/Heavy" +
+    (DATA.sensors ? "<br><i style='background:#fff'></i>Square: PurpleAir sensor, corrected" : "");
   return d;
 };
 legend.addTo(map);
@@ -115,7 +129,16 @@ function draw() {
   const day = days[+$("slider").value];
   const smoke = DATA.smoke[day], monitors = DATA.monitors[day];
   $("date").textContent = day;
-  smokeLayer.clearLayers(); monitorLayer.clearLayers();
+  smokeLayer.clearLayers(); monitorLayer.clearLayers(); sensorLayer.clearLayers();
+  const sensors = DATA.sensors ? DATA.sensors[day] : [];
+  sensors.forEach(m => {
+    const main = m.density === "Medium" || m.density === "Heavy";
+    L.marker([m.lat,m.lon], {icon:L.divIcon({className:"", iconSize:[11,11],
+        html:`<div class="sensor" style="width:11px;height:11px;background:${AQI[m.category]||"#999"};border-width:${main?3:1}px"></div>`})})
+      .bindTooltip(`<b>PurpleAir sensor</b><br>PM2.5 ${m.pm25} \\u00b5g/m\\u00b3 corrected, ${m.category}<br>` +
+        `Smoke overhead: ${m.density === null ? "unknown" : m.density}`)
+      .addTo(sensorLayer);
+  });
   smoke.features.forEach(f => L.geoJSON(f, {interactive:false,
     style:{color:"#3c3c3c",weight:0.5,fillColor:"#3c3c3c",fillOpacity:SMOKE[f.properties.density]/1.4}}).addTo(smokeLayer));
   let under = 0;
@@ -132,7 +155,9 @@ function draw() {
   const median = n ? ((values[(n-1)>>1] + values[n>>1]) / 2).toFixed(1) : "n/a";
   const usable = smoke.status === "ok" || smoke.status === "no_polygons";
   $("note").textContent = `${n} monitors reporting, median PM2.5 ${median} \\u00b5g/m\\u00b3, ` +
-    `${under} under Medium/Heavy smoke.` + (usable ? "" : ` No usable HMS file (${smoke.status}).`);
+    `${under} under Medium/Heavy smoke.` +
+    (DATA.sensors ? ` ${sensors.length} PurpleAir sensors reporting.` : "") +
+    (usable ? "" : ` No usable HMS file (${smoke.status}).`);
 }
 function setPeriod(name) {
   days = DATA.periods[name];
@@ -154,10 +179,29 @@ setPeriod(Object.keys(DATA.periods)[0]);
 """
 
 
-def build(processed, hms_data, out) -> Path:
+def sensors_by_day(sensors: pd.DataFrame, days) -> dict:
+    """Corrected PurpleAir readings. Sensor names and ids are left off the page."""
+    out = {}
+    for day in days:
+        rows = sensors[(sensors["date"] == day) & sensors["pm25_ugm3"].notna()]
+        out[f"{day:%Y-%m-%d}"] = [
+            {"lat": round(r.lat, 4), "lon": round(r.lon, 4),
+             "pm25": round(r.pm25_ugm3, 1), "category": r.aqi_category,
+             "density": None if pd.isna(r.density) else r.density}
+            for r in rows.itertuples()
+        ]
+    return out
+
+
+def build(processed, hms_data, out, sensors: pd.DataFrame | None = None) -> Path:
+    """Pass `sensors` (from data.load_sensor_daily) to draw PurpleAir too. That
+    page holds PurpleAir data, so it must not be committed or redistributed.
+    """
     daily = data.load_daily(processed)
     stations = data.load_stations(processed)
     payload = {"periods": {}, "start": {}, "smoke": {}, "monitors": {}}
+    if sensors is not None:
+        payload["sensors"] = {}
     for name in query.PERIODS:
         days = list(pd.date_range(*query.PERIODS[name]))
         payload["periods"][name] = [f"{d:%Y-%m-%d}" for d in days]
@@ -166,6 +210,8 @@ def build(processed, hms_data, out) -> Path:
         payload["start"][name] = f"{medians.idxmax():%Y-%m-%d}"
         payload["smoke"].update(smoke_by_day(days, hms_data))
         payload["monitors"].update(monitors_by_day(daily, stations, days))
+        if sensors is not None:
+            payload["sensors"].update(sensors_by_day(sensors, days))
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(payload, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
