@@ -311,7 +311,7 @@ def run_pipeline():
         format="%Y-%m-%d %H:%M",
         utc=True,
     )
-    clean["date_local"] = clean["time_utc"].dt.tz_convert("America/New_York").dt.date
+    clean["date_local"] = clean["time_utc"].dt.tz_convert("Etc/GMT+5").dt.date
 
     # Remove exact duplicate timestamps if any occur across annual file boundaries
     before_dedup = len(clean)
