@@ -40,7 +40,12 @@ python run_pipeline.py --data-root <folder for data and output>
 It runs the AQS pipeline, the HMS smoke join, Task 1 and the demo map, and skips
 steps whose outputs already exist (`--force` redoes them). The first run downloads
 about 330 MB from EPA and a few MB from NOAA and took about 18 minutes in our test.
-EPA and NOAA data are public so no key or account is needed. Without `--data-root`, files go in
+EPA and NOAA data are public so no key or account is needed.
+
+PurpleAir is optional. Set `PURPLEAIR_API_KEY` to your own key and the pipeline also
+pulls the sensors, runs the smoke join on them, and writes the added coverage and a
+second map with the sensors to `output/purpleair/`. That folder holds PurpleAir data
+so don't commit it or put it in the ZIP. Data from [PurpleAir](https://www.purpleair.com). Without `--data-root`, files go in
 `data/` and `output/` here, both git-ignored.
 
 ## Task 1: PM2.5 Inside vs Outside Smoke Plumes (`task1/`)
@@ -65,7 +70,8 @@ in [`results/`](results/README.md).
 
 ## Known Limitations
 
-- PurpleAir isn't in the pipeline yet, so everything here uses only EPA monitors and HMS smoke.
+- PurpleAir needs your own key, and the results saved here use only EPA monitors and HMS smoke.
+- The sensor correction is checked against monitors up to 1 km away since we didn't find a sensor within 50 m of one.
 - There's no merged table yet, so Task 1 joins the AQS and HMS outputs directly.
 - Task 2 isn't in the repo yet.
 - HMS describes smoke in the whole air column and the daily class is the highest one at any time that day, so being under a plume doesn't mean the smoke reached the ground.
