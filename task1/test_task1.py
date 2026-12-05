@@ -1,6 +1,8 @@
+import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pytest
+import shapely
 
 import run_pipeline
 from task1 import data, query
@@ -93,6 +95,13 @@ def test_coverage_with_no_sensors_in_a_period():
     empty = table([]).assign(lat=[], lon=[])
     august = sensors_module.coverage(monitors, empty).set_index("period").loc["August 2025"]
     assert august["sensors_reporting"] == 0 and august["new_location_days"] == 0
+
+
+def test_in_state_drops_sensors_across_the_border():
+    states = gpd.GeoDataFrame({"STUSPS": ["PA"]}, geometry=[shapely.box(-80, 40, -75, 42)],
+                              crs="EPSG:4326").to_crs("EPSG:5070")
+    points = pd.DataFrame({"lat": [41.0, 41.0], "lon": [-77.0, -74.0]})
+    assert sensors_module.in_state(points, states).tolist() == [True, False]
 
 
 def test_pipeline_leaves_purpleair_out_without_a_key_or_cache(tmp_path):

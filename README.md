@@ -43,8 +43,9 @@ about 330 MB from EPA and a few MB from NOAA and took about 18 minutes in our te
 EPA and NOAA data are public so no key or account is needed.
 
 PurpleAir is optional. Set `PURPLEAIR_API_KEY` to your own key and the pipeline also
-pulls the sensors, runs the smoke join on them, and writes the added coverage and a
-second map with the sensors to `output/purpleair/`. That folder holds PurpleAir data
+pulls the sensors, runs the smoke join on them, keeps the ones inside Pennsylvania using
+the Census state outline, and writes the added coverage and a second map with the sensors
+to `output/purpleair/`. That folder holds PurpleAir data
 so don't commit it or put it in the ZIP. Data from [PurpleAir](https://www.purpleair.com). Without `--data-root`, files go in
 `data/` and `output/` here, both git-ignored.
 
