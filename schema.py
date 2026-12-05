@@ -1,0 +1,202 @@
+"""
+Shared schema for Smoke Signals (DS 320). Owner: Role 4.
+
+Conventions
+-----------
+- Timestamps are UTC, hour start, timezone-aware.
+- PM2.5 is in ug/m3.
+- station_id: AQS monitor  -> "SS-CCC-NNNN-P"  (state-county-site-POC, e.g. 42-001-0001-7)
+              PurpleAir    -> "PA_<sensor_index>"
+- Extra columns are allowed (reported as warnings); missing required columns fail.
+
+Usage
+-----
+    from schema import validate
+    validate(df, "observations")          # raises SchemaError listing every problem
+
+    python3 schema.py                     # validates every file in data/processed/
+"""
+import re
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+SOURCES = {"AQS", "PURPLEAIR", "OPENAQ"}
+AQI_CATEGORIES = {
+    "Good", "Moderate", "Unhealthy for Sensitive Groups",
+    "Unhealthy", "Very Unhealthy", "Hazardous",
+}
+DENSITY_CLASSES = {"None", "Light", "Medium", "Heavy"}
+STATION_ID_RE = re.compile(r"^(\d{2}-\d{3}-\d{4}-\d+|PA_\d+)$")
+
+
+class SchemaError(ValueError):
+    pass
+
+
+def col(kind, nullable=False, allowed=None, lo=None, hi=None, regex=None):
+    return dict(kind=kind, nullable=nullable, allowed=allowed, lo=lo, hi=hi, regex=regex)
+
+
+# kind: str | float | int | bool | datetime_utc | date
+TABLES = {
+    # One row per station (AQS monitor or PurpleAir sensor).
+    "stations": dict(
+        key=["station_id"],
+        columns={
+            "station_id": col("str", regex=STATION_ID_RE),
+            "site_id": col("str", nullable=True),          # AQS site (no POC); null for sensors
+            "source": col("str", allowed=SOURCES),
+            "lat": col("float", lo=-90, hi=90),
+            "lon": col("float", lo=-180, hi=180),
+            "datum": col("str", nullable=True),
+            "state_name": col("str", nullable=True),
+            "county_name": col("str", nullable=True),
+            "poc": col("str", nullable=True),              # null for sensors
+            "first_utc": col("datetime_utc", nullable=True),
+            "last_utc": col("datetime_utc", nullable=True),
+            "n_hours": col("int", nullable=True, lo=0),
+        },
+    ),
+    # Hourly PM2.5 observations from any source, one row per station-hour.
+    "observations": dict(
+        key=["station_id", "time_utc"],
+        columns={
+            "station_id": col("str", regex=STATION_ID_RE),
+            "source": col("str", allowed=SOURCES),
+            "lat": col("float", lo=-90, hi=90),
+            "lon": col("float", lo=-180, hi=180),
+            "time_utc": col("datetime_utc"),
+            "pm25_ugm3": col("float", nullable=True, lo=0, hi=2000),       # raw reading
+            "pm25_corrected": col("float", nullable=True, lo=0, hi=2000),  # = raw for AQS; EPA-corrected for PurpleAir
+            "qc_flag": col("str", nullable=True),
+        },
+    ),
+    # Daily PM2.5 + AQI category, one row per station-day (local date).
+    "daily": dict(
+        key=["station_id", "date_local"],
+        columns={
+            "station_id": col("str", regex=STATION_ID_RE),
+            "source": col("str", allowed=SOURCES),
+            "date_local": col("date"),
+            "lat": col("float", lo=-90, hi=90),
+            "lon": col("float", lo=-180, hi=180),
+            "pm25_ugm3": col("float", lo=0, hi=2000),
+            "hours_present": col("int", lo=0, hi=25),
+            "has_fire_flag": col("bool"),
+            "completeness_ok": col("bool"),
+            "pm25_corrected": col("float", nullable=True, lo=0, hi=2000),
+            "aqi_category": col("str", allowed=AQI_CATEGORIES),
+        },
+    ),
+    # Smoke status per station-hour from HMS polygons (role 2).
+    # Highest density wins where polygons overlap. "None" = not under any polygon.
+    "smoke_exposure": dict(
+        key=["station_id", "time_utc"],
+        columns={
+            "station_id": col("str", regex=STATION_ID_RE),
+            "time_utc": col("datetime_utc"),
+            "density": col("str", allowed=DENSITY_CLASSES),
+            "overlap_flag": col("bool"),   # True if inside any polygon (any density)
+        },
+    ),
+}
+
+
+def _check_kind(s, kind):
+    if kind == "str":
+        return pd.api.types.is_string_dtype(s) or s.dtype == object
+    if kind == "float":
+        return pd.api.types.is_float_dtype(s) or pd.api.types.is_integer_dtype(s)
+    if kind == "int":
+        return pd.api.types.is_integer_dtype(s)
+    if kind == "bool":
+        return pd.api.types.is_bool_dtype(s)
+    if kind == "datetime_utc":
+        return isinstance(s.dtype, pd.DatetimeTZDtype) and str(s.dt.tz) == "UTC"
+    if kind == "date":
+        return True  # checked by parsing below
+    raise ValueError(kind)
+
+
+def validate(df, table, raise_on_error=True):
+    """Check df against TABLES[table]. Returns (errors, warnings); raises SchemaError if errors."""
+    spec = TABLES[table]
+    errors, warnings = [], []
+
+    missing = [c for c in spec["columns"] if c not in df.columns]
+    if missing:
+        errors.append(f"missing columns: {missing}")
+    extra = [c for c in df.columns if c not in spec["columns"]]
+    if extra:
+        warnings.append(f"extra columns (allowed): {extra}")
+
+    for name, c in spec["columns"].items():
+        if name not in df.columns:
+            continue
+        s = df[name]
+        nn = s.dropna()
+        if not c["nullable"] and s.isna().any():
+            errors.append(f"{name}: {int(s.isna().sum())} null values (not allowed)")
+        if not _check_kind(s, c["kind"]):
+            errors.append(f"{name}: dtype {s.dtype} is not {c['kind']}")
+            continue
+        if c["kind"] == "date" and len(nn):
+            if pd.to_datetime(nn, errors="coerce").isna().any():
+                errors.append(f"{name}: unparseable dates")
+        if c["kind"] == "datetime_utc" and len(nn):
+            bad = ((nn.dt.minute != 0) | (nn.dt.second != 0)).sum()
+            if bad:
+                errors.append(f"{name}: {int(bad)} timestamps not on the hour")
+        if c["lo"] is not None and len(nn) and nn.min() < c["lo"]:
+            errors.append(f"{name}: min {nn.min()} < {c['lo']}")
+        if c["hi"] is not None and len(nn) and nn.max() > c["hi"]:
+            errors.append(f"{name}: max {nn.max()} > {c['hi']}")
+        if c["allowed"] is not None and len(nn):
+            bad = set(nn.unique()) - c["allowed"]
+            if bad:
+                errors.append(f"{name}: unexpected values {sorted(map(str, bad))}")
+        if c["regex"] is not None and len(nn):
+            bad = nn[~nn.astype(str).str.match(c["regex"])]
+            if len(bad):
+                errors.append(f"{name}: {len(bad)} values with bad format, e.g. {bad.iloc[0]!r}")
+
+    key = [k for k in spec["key"] if k in df.columns]
+    if len(key) == len(spec["key"]):
+        dups = int(df.duplicated(key).sum())
+        if dups:
+            errors.append(f"{dups} duplicate rows on key {spec['key']}")
+
+    if errors and raise_on_error:
+        raise SchemaError(f"[{table}] " + " | ".join(errors))
+    return errors, warnings
+
+
+# Which processed file maps to which table
+FILES = {
+    "stations.parquet": "stations",
+    "aqs_hourly.parquet": "observations",
+    "aqs_daily.parquet": "daily",
+    # "smoke_exposure.parquet": "smoke_exposure",      # role 2
+    # "purpleair_hourly.parquet": "observations",      # role 3
+}
+
+
+if __name__ == "__main__":
+    folder = Path(sys.argv[1] if len(sys.argv) > 1 else "data/processed")
+    failed = False
+    for fname, table in FILES.items():
+        path = folder / fname
+        if not path.exists():
+            print(f"SKIP  {fname} (not found)")
+            continue
+        errs, warns = validate(pd.read_parquet(path), table, raise_on_error=False)
+        print(f"{'FAIL' if errs else 'OK  '}  {fname} -> {table}")
+        for e in errs:
+            print(f"      ERROR: {e}")
+        for w in warns:
+            print(f"      note: {w}")
+        failed |= bool(errs)
+    sys.exit(1 if failed else 0)
+
