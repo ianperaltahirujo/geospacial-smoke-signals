@@ -83,22 +83,58 @@ TABLES = {
             "lat": col("float", lo=-90, hi=90),
             "lon": col("float", lo=-180, hi=180),
             "pm25_ugm3": col("float", lo=0, hi=2000),
-            "hours_present": col("int", lo=0, hi=25),
+            "hours_present": col("int", lo=0, hi=25),   # 25 = DST fall-back day
             "has_fire_flag": col("bool"),
             "completeness_ok": col("bool"),
             "pm25_corrected": col("float", nullable=True, lo=0, hi=2000),
             "aqi_category": col("str", allowed=AQI_CATEGORIES),
         },
     ),
-    # Smoke status per station-hour from HMS polygons (role 2).
-    # Highest density wins where polygons overlap. "None" = not under any polygon.
-    "smoke_exposure": dict(
-        key=["station_id", "time_utc"],
+    # Role 2 output, one row per station-day per window (hms_smoke.py join).
+    # density = highest HMS density that day ("None" = no polygon). smoke_main = Medium/Heavy.
+    "smoke_daily": dict(
+        key=["window", "station_id", "date"],
         columns={
+            "window": col("str"),
+            "source": col("str", allowed=SOURCES),
             "station_id": col("str", regex=STATION_ID_RE),
-            "time_utc": col("datetime_utc"),
-            "density": col("str", allowed=DENSITY_CLASSES),
-            "overlap_flag": col("bool"),   # True if inside any polygon (any density)
+            "latitude": col("float", lo=-90, hi=90),
+            "longitude": col("float", lo=-180, hi=180),
+            "date": col("date"),
+            "n_polygons": col("int", nullable=True, lo=0),
+            "has_unknown_density": col("bool"),
+            "hours_with_polygon": col("int", nullable=True, lo=0, hi=25),
+            "hours_with_main": col("int", nullable=True, lo=0, hi=25),
+            "untimed_polygon": col("bool"),
+            "data_status": col("str"),
+            "density": col("str", nullable=True, allowed=DENSITY_CLASSES),
+            "smoke_main": col("bool", nullable=True),
+            "smoke_incl_light": col("bool", nullable=True),
+            "overlap_flag": col("bool", nullable=True),
+            "mixed_density": col("bool", nullable=True),
+        },
+    ),
+    # Role 2 output, one row per station-hour per window. Hours with no timed polygon
+    # have data_status "no_polygons_this_hour" and NULL smoke flags (status unknown).
+    "smoke_hourly": dict(
+        key=["window", "station_id", "hour_utc"],
+        columns={
+            "window": col("str"),
+            "source": col("str", allowed=SOURCES),
+            "station_id": col("str", regex=STATION_ID_RE),
+            "latitude": col("float", lo=-90, hi=90),
+            "longitude": col("float", lo=-180, hi=180),
+            "hour_utc": col("datetime_utc"),
+            "n_polygons": col("int", nullable=True, lo=0),
+            "has_unknown_density": col("bool"),
+            "date_utc": col("date"),
+            "data_status": col("str"),
+            "density": col("str", nullable=True, allowed=DENSITY_CLASSES),
+            "smoke_main": col("bool", nullable=True),
+            "smoke_incl_light": col("bool", nullable=True),
+            "overlap_flag": col("bool", nullable=True),
+            "mixed_density": col("bool", nullable=True),
+            "untimed_polygon": col("bool"),
         },
     ),
 }
@@ -178,8 +214,9 @@ FILES = {
     "stations.parquet": "stations",
     "aqs_hourly.parquet": "observations",
     "aqs_daily.parquet": "daily",
-    # "smoke_exposure.parquet": "smoke_exposure",      # role 2
-    # "purpleair_hourly.parquet": "observations",      # role 3
+    "smoke_exposure.parquet": "smoke_daily",           # role 2
+    "smoke_exposure_hourly.parquet": "smoke_hourly",   # role 2
+    # role 3 (purpleair_stations / purpleair_daily): add once we have their columns
 }
 
 
@@ -199,4 +236,3 @@ if __name__ == "__main__":
             print(f"      note: {w}")
         failed |= bool(errs)
     sys.exit(1 if failed else 0)
-
