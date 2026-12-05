@@ -327,7 +327,9 @@ def validate_collocation(
         fontsize=12,
         fontweight="bold",
     )
-    plt.tight_layout()
+    plt.tight_layout(rect=(0, 0.035, 1, 1))
+    fig.text(0.99, 0.008, "Data from PurpleAir (purpleair.com)", ha="right",
+             va="bottom", fontsize=9, color="#444444")
     plt.savefig(fig_dir / "purpleair_correction_validation.png", dpi=200)
     plt.close(fig)
 
