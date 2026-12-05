@@ -39,7 +39,7 @@ python run_pipeline.py --data-root <folder for data and output>
 
 It runs the AQS pipeline, the HMS smoke join, Task 1 and the demo map, and skips
 steps whose outputs already exist (`--force` redoes them). The first run downloads
-about 330 MB from EPA and a few MB from NOAA and took about 18 minutes in our test.
+about 330 MB from EPA and a few MB from NOAA and the Census and took about 18 minutes in our test.
 EPA and NOAA data are public so no key or account is needed.
 
 PurpleAir is optional. Set `PURPLEAIR_API_KEY` to your own key and the pipeline also
@@ -57,7 +57,7 @@ Outputs in `output/task1/`:
 - `by_density.csv`: PM2.5 by highest HMS density class.
 - `integration_value.csv`: where plume status and ground readings disagree.
 - `pm25_inside_vs_outside.png`, `timeline_*.png`: figures.
-- `demo_map.html`: monitors and plumes by day. Needs internet for the base map.
+- `demo_map.html`: monitors and plumes by day. Needs internet to load the map library.
 
 Task 1 reads data only through `task1/data.py`, which joins the AQS and HMS
 outputs directly until the shared merged table exists.

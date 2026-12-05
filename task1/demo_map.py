@@ -3,7 +3,10 @@
     python -m task1.demo_map --processed data/processed --hms-data data \
         --out output/task1/demo_map.html
 
-The page loads Leaflet and OpenStreetMap tiles from the internet.
+The base map is Census state outlines built into the page, downloaded into
+<hms-data>/boundaries/ the first time. There are no map tiles because
+OpenStreetMap blocks pages opened straight from a file. Leaflet itself still
+loads from the internet.
 """
 from __future__ import annotations
 
@@ -45,6 +48,18 @@ def smoke_by_day(days, hms_data) -> dict:
     return out
 
 
+def state_outlines(states) -> list:
+    """GeoJSON features for the states around Pennsylvania, clipped to the map."""
+    states = states.to_crs("EPSG:4326")
+    features = []
+    for row in states.itertuples():
+        area = row.geometry.intersection(CLIP).simplify(0.01)
+        if not area.is_empty:
+            features.append({"type": "Feature", "properties": {"state": row.STUSPS},
+                             "geometry": shapely.geometry.mapping(area)})
+    return features
+
+
 def monitors_by_day(daily: pd.DataFrame, stations: pd.DataFrame, days) -> dict:
     county = stations.set_index("station_id")["county_name"]
     out = {}
@@ -75,7 +90,8 @@ PAGE = """<!DOCTYPE html>
  #slider{flex:1;min-width:180px}
  #date{font-weight:600;min-width:90px;font-variant-numeric:tabular-nums}
  #note{width:100%;font-size:13px;color:#666}
- #map{flex:1}
+ #map{flex:1;background:#dce8f0}
+ .city{font-size:12px;color:#555;white-space:nowrap;pointer-events:none}
  .legend{background:#fff;padding:8px 10px;border:1px solid #ccc;border-radius:4px;font-size:12px;line-height:18px}
  .legend i{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:1px solid #444}
  .sensor{border:1px solid #191919;box-sizing:border-box}
@@ -99,9 +115,21 @@ const DATA = __DATA__;
 const AQI = {"Good":"#00e400","Moderate":"#ffff00","Unhealthy for Sensitive Groups":"#ff7e00",
              "Unhealthy":"#ff0000","Very Unhealthy":"#8f3f97","Hazardous":"#7e0023"};
 const SMOKE = {"Light":0.18,"Medium":0.34,"Heavy":0.52};
-const map = L.map("map").setView([40.9,-77.6],7);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-  {attribution:"&copy; OpenStreetMap contributors | Smoke: NOAA HMS | Monitors: EPA AQS",opacity:0.55}).addTo(map);
+const map = L.map("map", {minZoom:6, maxZoom:11}).setView([40.9,-77.6],7);
+map.attributionControl.addAttribution("Outlines: US Census Bureau | Smoke: NOAA HMS | Monitors: EPA AQS");
+// States, then city names, both below the layer holding smoke and monitors.
+map.createPane("states").style.zIndex = 250;
+map.createPane("cities").style.zIndex = 350;
+map.getPane("cities").style.pointerEvents = "none";
+L.geoJSON(DATA.states, {pane:"states", interactive:false, style: f => f.properties.state === "PA"
+  ? {color:"#555",weight:1.6,fillColor:"#fff",fillOpacity:1}
+  : {color:"#aaa",weight:1,fillColor:"#f1f0ec",fillOpacity:1}}).addTo(map);
+[["Erie",42.129,-80.085],["Pittsburgh",40.441,-79.996,[34,-48]],["State College",40.793,-77.860],
+ ["Williamsport",41.241,-77.001],["Harrisburg",40.273,-76.887],["Scranton",41.409,-75.662],
+ ["Allentown",40.602,-75.471],["Philadelphia",39.953,-75.165,[-14,-18]]]
+.forEach(([name,lat,lon,anchor]) =>
+  L.marker([lat,lon], {pane:"cities", interactive:false, keyboard:false,
+    icon:L.divIcon({className:"city", html:name, iconSize:null, iconAnchor:anchor || [-8,-4]})}).addTo(map));
 const smokeLayer = L.layerGroup().addTo(map), monitorLayer = L.layerGroup().addTo(map),
       sensorLayer = L.layerGroup().addTo(map);
 if (DATA.sensors) {
@@ -199,7 +227,8 @@ def build(processed, hms_data, out, sensors: pd.DataFrame | None = None) -> Path
     """
     daily = data.load_daily(processed)
     stations = data.load_stations(processed)
-    payload = {"periods": {}, "start": {}, "smoke": {}, "monitors": {}}
+    payload = {"periods": {}, "start": {}, "smoke": {}, "monitors": {},
+               "states": state_outlines(hms_smoke.load_boundary(hms_data))}
     if sensors is not None:
         payload["sensors"] = {}
     for name in query.PERIODS:

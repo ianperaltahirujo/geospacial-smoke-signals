@@ -5,7 +5,7 @@ import pytest
 import shapely
 
 import run_pipeline
-from task1 import data, query
+from task1 import data, demo_map, query
 from task1 import sensors as sensors_module
 
 
@@ -102,6 +102,14 @@ def test_in_state_drops_sensors_across_the_border():
                               crs="EPSG:4326").to_crs("EPSG:5070")
     points = pd.DataFrame({"lat": [41.0, 41.0], "lon": [-77.0, -74.0]})
     assert sensors_module.in_state(points, states).tolist() == [True, False]
+
+
+def test_state_outlines_keep_only_states_on_the_map():
+    states = gpd.GeoDataFrame(
+        {"STUSPS": ["PA", "CA"]},
+        geometry=[shapely.box(-80, 40, -75, 42), shapely.box(-124, 33, -115, 42)],
+        crs="EPSG:4326")
+    assert [f["properties"]["state"] for f in demo_map.state_outlines(states)] == ["PA"]
 
 
 def test_pipeline_leaves_purpleair_out_without_a_key_or_cache(tmp_path):
