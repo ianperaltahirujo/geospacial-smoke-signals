@@ -1,7 +1,8 @@
 # Preliminary Results
 
-Task 1 comes from a full rerun of `run_pipeline.py` on December 5 at commit `1b37ca1`,
-using only public EPA and NOAA data. There's no PurpleAir data in this folder. Monitor
+Task 1 comes from a full rerun of `run_pipeline.py` on December 6 from a fresh clone at
+commit `9492da2`, using only public EPA and NOAA data (a rerun gave the same Task 1 tables
+and Task 2 numbers to within 0.007). There's no PurpleAir data in this folder. Monitor
 days use Eastern standard time (UTC-5) all year, the same way EPA counts them.
 
 ## Task 1: daily PM2.5 inside vs outside Medium and Heavy smoke
