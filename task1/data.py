@@ -22,8 +22,9 @@ def _smoke(path: Path, time_col: str, source: str = "AQS") -> pd.DataFrame:
 def join_daily(aqs: pd.DataFrame, smoke: pd.DataFrame) -> pd.DataFrame:
     """One row per monitor and local day.
 
-    AQS days are America/New_York dates and HMS files are dated in UTC. HMS is
-    drawn from daytime imagery, when the two dates agree in Pennsylvania.
+    AQS days are Eastern standard time (UTC-5) dates, as EPA's are, and HMS files
+    are dated in UTC. HMS is drawn from daytime imagery, when the two dates agree
+    in Pennsylvania.
     Monitor-days outside the HMS date windows keep a null smoke status.
     """
     aqs = aqs.assign(date=pd.to_datetime(aqs["date_local"]).astype("datetime64[ns]"))
