@@ -179,10 +179,22 @@ def checked_examples(processed: Path, out: Path, n_per_group: int = 5, seed: int
     sample = sample.rename(columns={"date_key": "date"}).sort_values(["window", "group", "date"])
     sample["manual_check"] = ""   # fill in: agree / disagree
     sample["notes"] = ""
-    sample.to_csv(out / "checked_examples.csv", index=False)
+    # Never wipe hand-entered answers: carry them over from an existing file.
+    path = out / "checked_examples.csv"
+    kept = 0
+    if path.exists():
+        prev = pd.read_csv(path, dtype=str).fillna("")
+        keys = ["window", "station_id", "date"]
+        if set(keys + ["manual_check", "notes"]) <= set(prev.columns):
+            prev = prev[keys + ["manual_check", "notes"]].drop_duplicates(keys)
+            sample = sample.drop(columns=["manual_check", "notes"]).merge(prev, on=keys, how="left")
+            sample[["manual_check", "notes"]] = sample[["manual_check", "notes"]].fillna("")
+            kept = int((sample["manual_check"] != "").sum())
+    sample.to_csv(path, index=False)
     return [f"- Drew {len(sample)} monitor-days ({n_per_group} per window and group, seed {seed}) "
             "into `checked_examples.csv`. Open each in role 2's plot, then fill in "
-            "`manual_check` (agree / disagree) and `notes`."]
+            "`manual_check` (agree / disagree) and `notes`.",
+            f"- Hand-entered answers kept from the existing file: {kept}"]
 
 
 # ---------------------------------------------------------------- main
