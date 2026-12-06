@@ -28,7 +28,7 @@ python aqs_pipeline.py
 - `poc_selection_log.csv`: Audit trail of primary and replacement POC selections.
 
 ### Generative AI Use Note
-Generative AI was used in some of the drafting and structuring of `aqs_pipeline.py`.
+Generative AI was used in some of the drafting of `aqs_pipeline.py` and README.md files, as well as certain code file structures and docstrings.
 
 ## Run the Whole Pipeline (`run_pipeline.py`)
 
