@@ -7,5 +7,6 @@ shapely>=2.0
 pyogrio
 pyproj
 matplotlib
+scikit-learn
 requests
 pytest
