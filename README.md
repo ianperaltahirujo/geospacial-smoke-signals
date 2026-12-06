@@ -40,14 +40,15 @@ python run_pipeline.py --data-root <folder for data and output>
 It runs the AQS pipeline, the HMS smoke join, the shared tables (`integrate.py`), the alignment
 checks, Task 1, the demo map and Task 2, in that order, and skips steps whose outputs already
 exist (`--force` redoes them). The first run downloads
-about 330 MB from EPA and a few MB from NOAA and the Census and took about 18 minutes in our test.
+about 330 MB from EPA and a few MB from NOAA and the Census and the whole run took about 27 minutes in our test from a fresh clone (with PurpleAir included).
 EPA and NOAA data are public so no key or account is needed.
 
 The alignment checks (`validate_alignment.py`) write a report to `output/validation/`
 with the schema checks, the match coverage and our daily means against EPA's, and they
-stop the pipeline if a quality check fails. `checked_examples.csv` in that folder has
-blank columns for hand checks and gets rewritten whenever the checks run again, so
-keep a filled in copy somewhere else.
+stop the pipeline if a quality check fails. `checked_examples.csv` in that folder lists 50
+monitor-days with columns for the hand checks, and when the checks run again they keep the
+answers already entered for the same monitor-days. The filled in copy from our run is in
+`results/validation/`.
 
 PurpleAir is optional. Set `PURPLEAIR_API_KEY` to your own key and the pipeline also
 pulls the sensors, runs the smoke join on them, keeps the ones inside Pennsylvania using
@@ -104,6 +105,8 @@ Task 1 and Task 2 tables, figures and the demo map from a clean run of the pipel
 in [`results/`](results/README.md).
 
 ## Known Limitations
+
+Incomplete components: Task 2 has no PurpleAir feature set (set C), the alignment checks skip the PurpleAir files, and 18 of the 50 hand-checked monitor-days in `results/validation/checked_examples.csv` are marked "disagree" and still need notes on why.
 
 - PurpleAir needs your own key, and the results saved here use only EPA monitors and HMS smoke.
 - The sensor correction is checked against monitors up to 1 km away since we didn't find a sensor within 50 m of one.
