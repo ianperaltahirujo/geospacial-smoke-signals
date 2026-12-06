@@ -37,8 +37,9 @@ pip install -r requirements.txt
 python run_pipeline.py --data-root <folder for data and output>
 ```
 
-It runs the AQS pipeline, the HMS smoke join, the alignment checks, Task 1, the
-demo map and Task 2, and skips steps whose outputs already exist (`--force` redoes them). The first run downloads
+It runs the AQS pipeline, the HMS smoke join, the shared tables (`integrate.py`), the alignment
+checks, Task 1, the demo map and Task 2, in that order, and skips steps whose outputs already
+exist (`--force` redoes them). The first run downloads
 about 330 MB from EPA and a few MB from NOAA and the Census and took about 18 minutes in our test.
 EPA and NOAA data are public so no key or account is needed.
 
@@ -65,8 +66,10 @@ Outputs in `output/task1/`:
 - `pm25_inside_vs_outside.png`, `timeline_*.png`: figures.
 - `demo_map.html`: monitors and plumes by day. Needs internet to load the map library.
 
-Task 1 reads data only through `task1/data.py`, which joins the AQS and HMS
-outputs directly until the shared merged table exists.
+Task 1 reads data only through `task1/data.py`, which reads the AQS rows of the shared
+tables `integrated_daily` and `integrated_hourly` from `integrate.py` and turns their
+`smoke_status` into the inside and outside groups. A status of `unknown` or `not_assessed`
+stays out of both groups.
 
 Tests: `python -m pytest task1`
 
@@ -75,7 +78,8 @@ Tests: `python -m pytest task1`
 Predicts each monitor's class for tomorrow (Good, Moderate or USG+) from what is known by
 the end of today. `run_pipeline.py` runs it as its last two steps: `task2_smoke` joins HMS
 smoke for every day of 2022 to 2025 (about 1,460 HMS files the first time), and `task2`
-fits the models (about 25 minutes).
+fits the models (about 11 minutes on one laptop with the data already downloaded, and up to
+25 on a slower one).
 
 - Feature set A is monitor history. B adds HMS smoke. Both use the same monitor-days.
 - Trained on 2022 to 2024, tested on 2025. Testing on 2023, which has most USG+ days, is only a
@@ -103,7 +107,6 @@ in [`results/`](results/README.md).
 
 - PurpleAir needs your own key, and the results saved here use only EPA monitors and HMS smoke.
 - The sensor correction is checked against monitors up to 1 km away since we didn't find a sensor within 50 m of one.
-- There's no merged table yet, so Task 1 joins the AQS and HMS outputs directly.
 - The alignment checks don't cover the PurpleAir files yet.
 - Task 2 doesn't use PurpleAir (feature set C) since the saved results have no PurpleAir data, and 2025 has only 25 USG+ monitor-days to test on.
 - HMS describes smoke in the whole air column and the daily class is the highest one at any time that day, so being under a plume doesn't mean the smoke reached the ground.
