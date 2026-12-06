@@ -107,3 +107,82 @@ We planned to check the correction against monitors within 50 m like Barkjohn et
 ![PurpleAir readings against the nearest EPA monitor before and after correction](figures/purpleair_correction_validation.png)
 
 Data from [PurpleAir](https://www.purpleair.com).
+
+
+## Role 4: Shared Schema, Integration and Alignment Validation (`schema.py`, `integrate.py`, `validate_alignment.py`)
+
+### Requirements
+
+- Python 3.10+
+- `pandas`, `numpy`, `pyarrow` (no other packages)
+
+### How to Run
+
+The full pipeline runs these steps last, after the AQS, smoke and (if a key is set) PurpleAir steps:
+
+```
+python3 run_pipeline.py
+```
+
+Or run the pieces on their own from the repository folder:
+
+```
+python3 schema.py              # check every source file against the schema (OK / FAIL per file)
+python3 integrate.py           # build the integrated tables (checks its own output against the schema)
+python3 validate_alignment.py  # write the validation report; exits with an error if a check fails
+```
+
+PurpleAir files are optional. If `purpleair_*.parquet` is not in `data/processed/`, the integration
+report says so and the tables are built from AQS and smoke data only.
+
+### What It Does
+
+1. **Shared schema (`schema.py`).** Defines every source table and the integrated tables: column names,
+   types, units, allowed values, and unique keys. Timestamps are UTC hour-start. Daily values use
+   `date_local`, the local *standard-time* day (UTC-5, no daylight saving), the same day EPA uses
+   for its daily means. Station IDs are `SS-CCC-NNNN-P` for AQS monitors and `PA_<sensor_index>` for
+   PurpleAir sensors. All PM2.5 values are in ug/m3. A file that does not conform fails with every
+   problem listed.
+2. **Integration (`integrate.py`).** Merges AQS monitors, PurpleAir sensors and HMS smoke status into
+   `integrated_hourly` and `integrated_daily`. Every rule below is counted in the integration report.
+3. **Alignment validation (`validate_alignment.py`).** Checks match coverage, reconciles our daily
+   means against EPA's own daily file, runs data quality checks on every file, and draws a seeded
+   sample of monitor-days for hand-checking against the smoke plots.
+
+### Integration Rules
+
+| Problem | Rule |
+|---|---|
+| Duplicates | Exact repeats of a station-hour or station-day are dropped (last kept). Smoke rows repeated across HMS windows are dropped (first kept). Several instruments at one AQS site are resolved earlier by `aqs_pipeline.py` (one POC per time span, logged in `poc_selection_log.csv`). |
+| Conflicts | The monitor wins. A PurpleAir sensor within 50 m of a monitor is dropped in hours where the monitor has a valid reading, and kept (tagged `PurpleAir_corrected`) where the monitor is missing. Sensors that are not collocated are separate places, so both rows stay, tagged by source. |
+| Missing values | Never imputed. `pm25_final` stays null and `pm25_origin` is `missing`. |
+| Units | Everything in ug/m3. PurpleAir `pm25_final` is the corrected value; the uncorrected reading is kept in `pm25_raw`. |
+| Smoke status | `inside_main` (Medium or Heavy), `light_only`, `outside`, `unknown` (an hour outside every timed polygon) or `not_assessed` (outside the HMS date windows). `unknown` and `not_assessed` are not the same as "no smoke". |
+
+### Outputs
+
+- `data/processed/integrated_hourly.parquet`: one row per station-hour, with `pm25_final`, `pm25_origin`,
+  `pm25_raw`, `smoke_status`, `density`.
+- `data/processed/integrated_daily.parquet`: one row per station-day, with the same fields plus
+  `aqi_category` and `hours_with_main`.
+- `output/integration/integration_report.md`: a count for every rule applied.
+- `output/validation/alignment_report.md`: data quality checks, match coverage, and the EPA reconciliation.
+- `output/validation/reconciliation_diffs.csv`: every station-day where our daily mean differs from EPA's by more than 0.5 ug/m3.
+- `output/validation/checked_examples.csv`: the sample of monitor-days to hand-check (`manual_check` and `notes` are filled in by hand).
+
+### Known Limitations
+
+- Smoke status exists only for the HMS date windows. All other rows are `not_assessed`, so analyses
+  that use smoke status must filter them out.
+- About half of the hourly smoke rows inside the windows are `unknown`: HMS polygons are timed to
+  satellite passes, so many hours have no polygon coverage either way. The daily table is the safer
+  basis for inside/outside comparisons.
+- `aqs_pipeline.py` removes negative hourly readings, while EPA's daily means appear to include them.
+  This explains the largest reconciliation difference we traced (one Allegheny County monitor-day) and
+  may affect other days; the list of days is in `reconciliation_diffs.csv`.
+- Readings removed upstream appear as absent hours, not null rows, so `pm25_origin = missing` does not
+  measure coverage.
+- PurpleAir data needs an API key and is not redistributed in the repository. Without it, sensors are
+  left out. The PurpleAir pipeline reports no sensor within 50 m of an AQS monitor in this sample, so
+  the monitor-wins rule has nothing to resolve on the real data and sensor validation uses a 1 km
+  neighborhood.
