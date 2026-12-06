@@ -41,17 +41,23 @@ def steps(hms_windows, purpleair=False):
          [f"{PROCESSED}/{n}.parquet" for n in ("stations", "aqs_hourly", "aqs_daily")]),
         ("smoke", smoke_join(f"{PROCESSED}/stations.parquet", PROCESSED),
          [f"{PROCESSED}/smoke_exposure.parquet", f"{PROCESSED}/smoke_exposure_hourly.parquet"]),
-        ("validate", [str(REPO / "validate_alignment.py"), "--processed", PROCESSED,
-                      "--out", "output/validation"],
-         ["output/validation/alignment_report.md"]),
         ("task1", ["-m", "task1.run", "--processed", PROCESSED, "--out", "output/task1"],
          ["output/task1/summary_daily.csv"]),
         ("map", ["-m", "task1.demo_map", "--processed", PROCESSED, "--hms-data", "data",
                  "--out", "output/task1/demo_map.html"],
          ["output/task1/demo_map.html"]),
     ]
+
+    finish = [
+        ("integrate", [str(REPO / "integrate.py"), "--processed", PROCESSED],
+         [f"{PROCESSED}/integrated_hourly.parquet", f"{PROCESSED}/integrated_daily.parquet"]),
+        ("validate", [str(REPO / "validate_alignment.py"), "--processed", PROCESSED,
+                      "--out", "output/validation"],
+         ["output/validation/alignment_report.md"]),
+    ]
+
     if not purpleair:
-        return core
+        return core + finish
     sensor_smoke = f"{PROCESSED}/purpleair_smoke"
     return core + [
         ("purpleair", [str(REPO / "purpleair_pipeline.py")],
@@ -63,7 +69,7 @@ def steps(hms_windows, purpleair=False):
         ("sensors", ["-m", "task1.sensors", "--processed", PROCESSED, "--hms-data", "data",
                      "--out", "output/purpleair"],
          ["output/purpleair/coverage.csv", "output/purpleair/demo_map_with_purpleair.html"]),
-    ]
+    ] + finish
 
 
 def main(argv=None) -> int:
