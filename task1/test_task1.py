@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import geopandas as gpd
 import numpy as np
 import pandas as pd
@@ -119,3 +121,26 @@ def test_pipeline_leaves_purpleair_out_without_a_key_or_cache(tmp_path):
     assert not any("purpleair" in n or n == "sensors" for n in names)
     assert [n for n, _, _ in run_pipeline.steps([], True)][-3:] == [
         "purpleair", "purpleair_smoke", "sensors"]
+
+
+def test_pipeline_stops_on_a_failed_check_and_runs_it_again(tmp_path, monkeypatch):
+    assert [n for n, _, _ in run_pipeline.steps([])] == [
+        "aqs", "smoke", "validate", "task1", "map"]
+    for name, _, outputs in run_pipeline.steps([]):
+        if name in ("aqs", "smoke"):
+            for output in outputs:
+                (tmp_path / output).parent.mkdir(parents=True, exist_ok=True)
+                (tmp_path / output).touch()
+    report = tmp_path / "output" / "validation" / "alignment_report.md"
+    ran = []
+
+    def failing_check(command, cwd, env):
+        ran.append(command)
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("FAIL", encoding="utf-8")
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.delenv("PURPLEAIR_API_KEY", raising=False)
+    monkeypatch.setattr(run_pipeline.subprocess, "run", failing_check)
+    assert run_pipeline.main(["--data-root", str(tmp_path)]) == 1
+    assert len(ran) == 1 and not report.exists()

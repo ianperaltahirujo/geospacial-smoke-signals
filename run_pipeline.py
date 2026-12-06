@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Run the whole pipeline: AQS, HMS smoke join, Task 1, the demo map and, with a
-PurpleAir key, the sensors.
+"""Run the whole pipeline: AQS, HMS smoke join, alignment checks, Task 1, the demo
+map and, with a PurpleAir key, the sensors.
 
     python run_pipeline.py                     # data and output go in this folder
     python run_pipeline.py --data-root PATH    # or somewhere else
@@ -41,6 +41,9 @@ def steps(hms_windows, purpleair=False):
          [f"{PROCESSED}/{n}.parquet" for n in ("stations", "aqs_hourly", "aqs_daily")]),
         ("smoke", smoke_join(f"{PROCESSED}/stations.parquet", PROCESSED),
          [f"{PROCESSED}/smoke_exposure.parquet", f"{PROCESSED}/smoke_exposure_hourly.parquet"]),
+        ("validate", [str(REPO / "validate_alignment.py"), "--processed", PROCESSED,
+                      "--out", "output/validation"],
+         ["output/validation/alignment_report.md"]),
         ("task1", ["-m", "task1.run", "--processed", PROCESSED, "--out", "output/task1"],
          ["output/task1/summary_daily.csv"]),
         ("map", ["-m", "task1.demo_map", "--processed", PROCESSED, "--hms-data", "data",
@@ -89,6 +92,11 @@ def main(argv=None) -> int:
         print(f"== {name}", flush=True)
         code = subprocess.run([sys.executable, *command], cwd=root, env=env).returncode
         if code:
+            if name == "validate":
+                # The report is written even when a check fails, and leaving it
+                # there would make the next run skip the check.
+                for output in outputs:
+                    (root / output).unlink(missing_ok=True)
             print(f"step '{name}' failed with exit code {code}", file=sys.stderr)
             return code
         rebuilt = True
