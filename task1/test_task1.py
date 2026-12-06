@@ -119,15 +119,16 @@ def test_pipeline_leaves_purpleair_out_without_a_key_or_cache(tmp_path):
     assert run_pipeline.has_purpleair(tmp_path, env={"PURPLEAIR_API_KEY": "x"})
     names = [name for name, _, _ in run_pipeline.steps([])]
     assert not any("purpleair" in n or n == "sensors" for n in names)
-    assert [n for n, _, _ in run_pipeline.steps([], True)][-3:] == [
-        "purpleair", "purpleair_smoke", "sensors"]
+    with_pa = [n for n, _, _ in run_pipeline.steps([], True)]
+    assert with_pa[4:7] == ["purpleair", "purpleair_smoke", "sensors"]
 
 
 def test_pipeline_stops_on_a_failed_check_and_runs_it_again(tmp_path, monkeypatch):
-    assert [n for n, _, _ in run_pipeline.steps([])] == [
-        "aqs", "smoke", "validate", "task1", "map"]
+    names = [n for n, _, _ in run_pipeline.steps([])]
+    assert names == ["aqs", "smoke", "task1", "map", "integrate", "validate",
+                     "task2_smoke", "task2"]
     for name, _, outputs in run_pipeline.steps([]):
-        if name in ("aqs", "smoke"):
+        if names.index(name) < names.index("validate"):
             for output in outputs:
                 (tmp_path / output).parent.mkdir(parents=True, exist_ok=True)
                 (tmp_path / output).touch()

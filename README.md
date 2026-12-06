@@ -37,8 +37,8 @@ pip install -r requirements.txt
 python run_pipeline.py --data-root <folder for data and output>
 ```
 
-It runs the AQS pipeline, the HMS smoke join, the alignment checks, Task 1 and the
-demo map, and skips steps whose outputs already exist (`--force` redoes them). The first run downloads
+It runs the AQS pipeline, the HMS smoke join, the alignment checks, Task 1, the
+demo map and Task 2, and skips steps whose outputs already exist (`--force` redoes them). The first run downloads
 about 330 MB from EPA and a few MB from NOAA and the Census and took about 18 minutes in our test.
 EPA and NOAA data are public so no key or account is needed.
 
@@ -70,9 +70,33 @@ outputs directly until the shared merged table exists.
 
 Tests: `python -m pytest task1`
 
+## Task 2: Next-Day AQI Class (`task2/`)
+
+Predicts each monitor's class for tomorrow (Good, Moderate or USG+) from what is known by
+the end of today. `run_pipeline.py` runs it as its last two steps: `task2_smoke` joins HMS
+smoke for every day of 2022 to 2025 (about 1,460 HMS files the first time), and `task2`
+fits the models (about 25 minutes).
+
+- Feature set A is monitor history. B adds HMS smoke. Both use the same monitor-days.
+- Trained on 2022 to 2024, tested on 2025. Testing on 2023, which has most USG+ days, is only a
+  check, since it trains on later years.
+- Models: logistic regression, random forest, balanced bagging, AdaBoost, gradient
+  boosting, soft voting, and late fusion (stacking), all against persistence (tomorrow = today).
+- Tuning holds out one training year at a time and never sees the test year.
+- EPA's fire flag and the next day's HMS are left out, since neither is known in advance.
+
+Outputs in `output/task2/`: `metrics.csv`, `integration_gain.csv` (B minus A with 95%
+intervals), `confusion.csv`, `importance.csv`, `tuning.csv`, `rows_by_year.csv` and three figures.
+
+`python -m task2.experiments` (about 4 minutes) adds feature groups to set B one at a time
+and writes `experiments.csv`. Two groups use data the daily table leaves out: today's
+hourly values and monitors in neighboring states (from the EPA zips in `data/raw/`).
+
+Tests: `python -m pytest task2`
+
 ## Preliminary Results
 
-Task 1 tables, figures and the demo map from a clean run of the pipeline are saved
+Task 1 and Task 2 tables, figures and the demo map from a clean run of the pipeline are saved
 in [`results/`](results/README.md).
 
 ## Known Limitations
@@ -81,7 +105,7 @@ in [`results/`](results/README.md).
 - The sensor correction is checked against monitors up to 1 km away since we didn't find a sensor within 50 m of one.
 - There's no merged table yet, so Task 1 joins the AQS and HMS outputs directly.
 - The alignment checks don't cover the PurpleAir files yet.
-- Task 2 isn't in the repo yet.
+- Task 2 doesn't use PurpleAir (feature set C) since the saved results have no PurpleAir data, and 2025 has only 25 USG+ monitor-days to test on.
 - HMS describes smoke in the whole air column and the daily class is the highest one at any time that day, so being under a plume doesn't mean the smoke reached the ground.
 - Monitor days use Eastern standard time like EPA's and HMS files are dated in UTC, which line up during the daytime hours HMS is drawn from.
 - About half of the monitor hours in the periods we study have no smoke status, so the hourly results leave them out.

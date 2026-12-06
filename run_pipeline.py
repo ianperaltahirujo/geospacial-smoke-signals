@@ -19,6 +19,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
 PROCESSED = "data/processed"
+TASK2_SMOKE = f"{PROCESSED}/task2_smoke"
+TASK2_WINDOW = "all=2022-01-01:2025-12-31"
 
 
 def has_purpleair(root: Path, env=os.environ) -> bool:
@@ -29,10 +31,10 @@ def has_purpleair(root: Path, env=os.environ) -> bool:
 
 def steps(hms_windows, purpleair=False):
     """(name, command, outputs). Commands run from the data root."""
-    def smoke_join(stations, out_dir):
+    def smoke_join(stations, out_dir, windows=hms_windows):
         command = [str(REPO / "hms_smoke" / "hms_smoke.py"), "join",
                    "--stations", stations, "--data-dir", "data", "--out-dir", out_dir]
-        for window in hms_windows:
+        for window in windows:
             command += ["--window", window]
         return command
 
@@ -54,6 +56,14 @@ def steps(hms_windows, purpleair=False):
         ("validate", [str(REPO / "validate_alignment.py"), "--processed", PROCESSED,
                       "--out", "output/validation"],
          ["output/validation/alignment_report.md"]),
+        # Task 2 trains on every day, so it gets its own all-days smoke join; the
+        # shared one above covers only the Task 1 windows.
+        ("task2_smoke", smoke_join(f"{PROCESSED}/stations.parquet", TASK2_SMOKE,
+                                   [TASK2_WINDOW]),
+         [f"{TASK2_SMOKE}/smoke_exposure.parquet"]),
+        ("task2", ["-m", "task2.run", "--processed", PROCESSED, "--smoke", TASK2_SMOKE,
+                   "--out", "output/task2"],
+         ["output/task2/metrics.csv"]),
     ]
 
     if not purpleair:
@@ -106,7 +116,7 @@ def main(argv=None) -> int:
             print(f"step '{name}' failed with exit code {code}", file=sys.stderr)
             return code
         rebuilt = True
-    print(f"done: outputs are in {root / 'output' / 'task1'}")
+    print(f"done: outputs are in {root / 'output'} (task1, task2, validation)")
     return 0
 
 
