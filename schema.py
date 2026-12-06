@@ -6,7 +6,7 @@ Conventions
 - Timestamps are UTC, hour start, timezone-aware.
 - PM2.5 is in ug/m3.
 - station_id: AQS monitor  -> "SS-CCC-NNNN-P"  (state-county-site-POC, e.g. 42-001-0001-7)
-              PurpleAir    -> "PA_<sensor_index>"
+              PurpleAir    -> "PA_<sensor_index>"  (source label "PurpleAir")
 - Extra columns are allowed (reported as warnings); missing required columns fail.
 
 Usage
@@ -22,12 +22,14 @@ from pathlib import Path
 
 import pandas as pd
 
-SOURCES = {"AQS", "PURPLEAIR", "OPENAQ"}
+SOURCES = {"AQS", "PurpleAir", "OpenAQ"}
 AQI_CATEGORIES = {
     "Good", "Moderate", "Unhealthy for Sensitive Groups",
     "Unhealthy", "Very Unhealthy", "Hazardous",
 }
 DENSITY_CLASSES = {"None", "Light", "Medium", "Heavy"}
+PM25_ORIGINS = {"AQS", "PurpleAir_corrected", "missing"}
+SMOKE_STATUSES = {"inside_main", "light_only", "outside", "unknown", "not_assessed"}
 STATION_ID_RE = re.compile(r"^(\d{2}-\d{3}-\d{4}-\d+|PA_\d+)$")
 
 
@@ -35,8 +37,10 @@ class SchemaError(ValueError):
     pass
 
 
-def col(kind, nullable=False, allowed=None, lo=None, hi=None, regex=None):
-    return dict(kind=kind, nullable=nullable, allowed=allowed, lo=lo, hi=hi, regex=regex)
+def col(kind, nullable=False, allowed=None, lo=None, hi=None, regex=None, optional=False):
+    """optional=True: the column may be absent from a source file (reported as a note)."""
+    return dict(kind=kind, nullable=nullable, allowed=allowed, lo=lo, hi=hi, regex=regex,
+                optional=optional)
 
 
 # kind: str | float | int | bool | datetime_utc | date
@@ -52,8 +56,8 @@ TABLES = {
             "lon": col("float", lo=-180, hi=180),
             "datum": col("str", nullable=True),
             "state_name": col("str", nullable=True),
-            "county_name": col("str", nullable=True),
-            "poc": col("str", nullable=True),              # null for sensors
+            "county_name": col("str", nullable=True, optional=True),   # AQS only
+            "poc": col("str", nullable=True, optional=True),           # AQS only
             "first_utc": col("datetime_utc", nullable=True),
             "last_utc": col("datetime_utc", nullable=True),
             "n_hours": col("int", nullable=True, lo=0),
@@ -88,6 +92,77 @@ TABLES = {
             "completeness_ok": col("bool"),
             "pm25_corrected": col("float", nullable=True, lo=0, hi=2000),
             "aqi_category": col("str", allowed=AQI_CATEGORIES),
+        },
+    ),
+    # Role 3 output: one row per sensor-day (clock days must match AQS: UTC-5 standard time).
+    "purpleair_daily": dict(
+        key=["station_id", "date_local"],
+        columns={
+            "station_id": col("str", regex=STATION_ID_RE),
+            "site_id": col("str", nullable=True),
+            "source": col("str", allowed=SOURCES),
+            "lat": col("float", lo=-90, hi=90),
+            "lon": col("float", lo=-180, hi=180),
+            "date_local": col("date"),
+            "pm25_ugm3": col("float", lo=0, hi=2000),          # raw cf_1 daily mean
+            "pm25_corrected": col("float", lo=0, hi=2000),     # Barkjohn-corrected daily mean
+            "n_valid_hours": col("int", lo=0, hi=25),
+            "aqi_category": col("str", nullable=True, allowed=AQI_CATEGORIES),
+        },
+    ),
+    # Role 3 sensor-to-monitor match table.
+    "collocation": dict(
+        key=["pa_station_id"],
+        columns={
+            "pa_station_id": col("str", regex=STATION_ID_RE),
+            "aqs_station_id": col("str", nullable=True),
+            "aqs_site_id": col("str", nullable=True),
+            "county_name": col("str", nullable=True),
+            "distance_m": col("float", nullable=True, lo=0),
+            "is_collocated_50m": col("bool"),
+            "is_within_1km": col("bool"),
+        },
+    ),
+    # ---- Mediated (integrated) schema: what roles 5 and 6 read. Built by integrate.py ----
+    # pm25_final: AQS monitor value, or the corrected PurpleAir value; pm25_origin says which.
+    # smoke_status: inside_main (Medium/Heavy) | light_only | outside | unknown (no usable
+    # polygon timing) | not_assessed (outside role 2's date windows).
+    "integrated_hourly": dict(
+        key=["station_id", "time_utc"],
+        columns={
+            "station_id": col("str", regex=STATION_ID_RE),
+            "source": col("str", allowed=SOURCES),
+            "lat": col("float", lo=-90, hi=90),
+            "lon": col("float", lo=-180, hi=180),
+            "time_utc": col("datetime_utc"),
+            "date_local": col("date"),
+            "pm25_final": col("float", nullable=True, lo=0, hi=2000),
+            "pm25_origin": col("str", allowed=PM25_ORIGINS),
+            "pm25_raw": col("float", nullable=True, lo=0, hi=2000),
+            "qc_flag": col("str", nullable=True),
+            "smoke_status": col("str", allowed=SMOKE_STATUSES),
+            "density": col("str", nullable=True, allowed=DENSITY_CLASSES),
+            "window": col("str", nullable=True),
+            "collocated_aqs_station_id": col("str", nullable=True),
+        },
+    ),
+    "integrated_daily": dict(
+        key=["station_id", "date_local"],
+        columns={
+            "station_id": col("str", regex=STATION_ID_RE),
+            "source": col("str", allowed=SOURCES),
+            "lat": col("float", lo=-90, hi=90),
+            "lon": col("float", lo=-180, hi=180),
+            "date_local": col("date"),
+            "pm25_final": col("float", lo=0, hi=2000),
+            "pm25_origin": col("str", allowed=PM25_ORIGINS),
+            "hours_present": col("int", lo=0, hi=25),
+            "aqi_category": col("str", nullable=True, allowed=AQI_CATEGORIES),
+            "has_fire_flag": col("bool", nullable=True),
+            "smoke_status": col("str", allowed=SMOKE_STATUSES),
+            "density": col("str", nullable=True, allowed=DENSITY_CLASSES),
+            "hours_with_main": col("int", nullable=True, lo=0, hi=25),
+            "window": col("str", nullable=True),
         },
     ),
     # Role 2 output, one row per station-day per window (hms_smoke.py join).
@@ -161,9 +236,14 @@ def validate(df, table, raise_on_error=True):
     spec = TABLES[table]
     errors, warnings = [], []
 
-    missing = [c for c in spec["columns"] if c not in df.columns]
+    missing = [c for c, c_spec in spec["columns"].items()
+               if c not in df.columns and not c_spec["optional"]]
     if missing:
         errors.append(f"missing columns: {missing}")
+    absent_optional = [c for c, c_spec in spec["columns"].items()
+                       if c not in df.columns and c_spec["optional"]]
+    if absent_optional:
+        warnings.append(f"optional columns absent: {absent_optional}")
     extra = [c for c in df.columns if c not in spec["columns"]]
     if extra:
         warnings.append(f"extra columns (allowed): {extra}")
@@ -216,7 +296,12 @@ FILES = {
     "aqs_daily.parquet": "daily",
     "smoke_exposure.parquet": "smoke_daily",           # role 2
     "smoke_exposure_hourly.parquet": "smoke_hourly",   # role 2
-    # role 3 (purpleair_stations / purpleair_daily): add once we have their columns
+    "purpleair_stations.parquet": "stations",          # role 3
+    "purpleair_hourly.parquet": "observations",        # role 3
+    "purpleair_daily.parquet": "purpleair_daily",      # role 3
+    "purpleair_aqs_collocation.parquet": "collocation",  # role 3
+    "integrated_hourly.parquet": "integrated_hourly",  # role 4 (integrate.py)
+    "integrated_daily.parquet": "integrated_daily",    # role 4 (integrate.py)
 }
 
 

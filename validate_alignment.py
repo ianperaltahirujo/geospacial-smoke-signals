@@ -129,6 +129,8 @@ def reconcile(processed: Path, out: Path):
     both = m[m["_merge"] == "both"].copy()
     both["diff"] = both["pm25_ugm3"] - both["Arithmetic Mean"]
     both["abs_diff"] = both["diff"].abs()
+    trunc = np.floor(both["pm25_ugm3"] * 10 + 1e-9) / 10
+    trunc_match = float((np.abs(trunc - both["Arithmetic Mean"]) < 1e-6).mean())
     big = both[both.abs_diff > TOLERANCE].sort_values("abs_diff", ascending=False)
     big[["station_id", "date_key", "pm25_ugm3", "Arithmetic Mean", "diff",
          "hours_present", "Observation Percent"]].to_csv(out / "reconciliation_diffs.csv", index=False)
@@ -140,10 +142,12 @@ def reconcile(processed: Path, out: Path):
         f"({dup} duplicate station-days dropped from the reference)",
         f"- Matched station-days: {len(both):,}",
         f"- In ours only: {only_ours:,}; in EPA's only: {only_ref:,} "
-        "(EPA's file includes days our 75%-of-hours rule dropped)",
+        "(cause not checked here; one candidate is days our 75%-of-hours rule excluded)",
         f"- Mean absolute difference: {both.abs_diff.mean():.3f} ug/m3; "
         f"median: {both.abs_diff.median():.3f}; max: {both.abs_diff.max():.2f}",
         f"- Within {TOLERANCE} ug/m3: {(both.abs_diff <= TOLERANCE).mean():.2%} of matched days",
+        f"- Exact match after truncating ours to 0.1 ug/m3 (EPA's rounding convention): "
+        f"{trunc_match:.2%} of matched days",
         f"- Correlation: {both[['pm25_ugm3', 'Arithmetic Mean']].corr().iloc[0, 1]:.5f}",
         f"- Days differing by more than {TOLERANCE}: {len(big):,} "
         "(listed in `reconciliation_diffs.csv`)",
