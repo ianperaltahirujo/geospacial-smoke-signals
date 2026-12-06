@@ -16,14 +16,14 @@ python aqs_pipeline.py
 ### What It Does
 1. Runs automated unit tests on EPA's 2024+ PM2.5 AQI breakpoints.
 2. Downloads raw EPA AirData files (2022–2025 hourly `88101`, daily `88101`, and `aqs_monitors.zip`) into `data/raw/` (keep `data/raw/` git-ignored).
-3. Filters to Pennsylvania (`State Code == "42"`), removes invalid/negative readings, aligns timestamps to UTC (`time_utc`) and `America/New_York` (`date_local`), and retains EPA qualifier flags (including `IF` Canadian Fire tags) in `qc_flag`.
+3. Filters to Pennsylvania (`State Code == "42"`), removes invalid/negative readings, aligns timestamps to UTC (`time_utc`) and Eastern standard time, UTC-5 all year like EPA's days (`date_local`), and retains EPA qualifier flags (including `IF` Canadian Fire tags) in `qc_flag`.
 4. Selects one primary POC per site (plus non-overlapping instrument replacements, such as site `42-069-2006` switching from POC 7 to POC 9 in April 2024) and logs all decisions.
 5. Aggregates daily means (requiring at least 18 valid hours, or 75% completeness) and assigns official EPA `aqi_category` labels.
 
 ### Outputs (`data/processed/`)
 - `stations.parquet`: 53 active monitors across 52 unique PA sites (for Role 2 spatial join and Role 4).
 - `aqs_hourly.parquet`: 1,542,746 cleaned hourly rows matching the shared schema (for Role 4).
-- `aqs_daily.parquet`: 64,015 valid daily monitor rows with `aqi_category` (for Roles 4, 5, and 6).
+- `aqs_daily.parquet`: 64,042 valid daily monitor rows with `aqi_category` (for Roles 4, 5, and 6).
 - `epa_daily_reference.parquet`: 64,048 deduplicated EPA `24-HR BLK AVG` daily reference rows (for Role 4 reconciliation).
 - `poc_selection_log.csv`: Audit trail of primary and replacement POC selections.
 
@@ -37,10 +37,16 @@ pip install -r requirements.txt
 python run_pipeline.py --data-root <folder for data and output>
 ```
 
-It runs the AQS pipeline, the HMS smoke join, Task 1 and the demo map, and skips
-steps whose outputs already exist (`--force` redoes them). The first run downloads
+It runs the AQS pipeline, the HMS smoke join, the alignment checks, Task 1 and the
+demo map, and skips steps whose outputs already exist (`--force` redoes them). The first run downloads
 about 330 MB from EPA and a few MB from NOAA and the Census and took about 18 minutes in our test.
 EPA and NOAA data are public so no key or account is needed.
+
+The alignment checks (`validate_alignment.py`) write a report to `output/validation/`
+with the schema checks, the match coverage and our daily means against EPA's, and they
+stop the pipeline if a quality check fails. `checked_examples.csv` in that folder has
+blank columns for hand checks and gets rewritten whenever the checks run again, so
+keep a filled in copy somewhere else.
 
 PurpleAir is optional. Set `PURPLEAIR_API_KEY` to your own key and the pipeline also
 pulls the sensors, runs the smoke join on them, keeps the ones inside Pennsylvania using
@@ -74,9 +80,10 @@ in [`results/`](results/README.md).
 - PurpleAir needs your own key, and the results saved here use only EPA monitors and HMS smoke.
 - The sensor correction is checked against monitors up to 1 km away since we didn't find a sensor within 50 m of one.
 - There's no merged table yet, so Task 1 joins the AQS and HMS outputs directly.
+- The alignment checks don't cover the PurpleAir files yet.
 - Task 2 isn't in the repo yet.
 - HMS describes smoke in the whole air column and the daily class is the highest one at any time that day, so being under a plume doesn't mean the smoke reached the ground.
-- Monitor days use the Pennsylvania date and HMS files are dated in UTC, which line up during the daytime hours HMS is drawn from.
+- Monitor days use Eastern standard time like EPA's and HMS files are dated in UTC, which line up during the daytime hours HMS is drawn from.
 - About half of the monitor hours in the periods we study have no smoke status, so the hourly results leave them out.
 - Plumes often cover all of the monitors or none of them, so the overall difference mostly compares smoky days with clear days and the same day comparison only has a few dates to work with.
 - Only 38 monitors reported in June 2023 compared to 51 in August 2025.
