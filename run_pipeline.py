@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Run the whole pipeline: AQS, HMS smoke join, alignment checks, Task 1, the demo
-map and, with a PurpleAir key, the sensors.
+"""Run the whole pipeline: AQS, HMS smoke join, the shared tables and alignment checks,
+Task 1, the demo map, Task 2 and, with a PurpleAir key, the sensors.
 
     python run_pipeline.py                     # data and output go in this folder
     python run_pipeline.py --data-root PATH    # or somewhere else
@@ -43,21 +43,39 @@ def steps(hms_windows, purpleair=False):
          [f"{PROCESSED}/{n}.parquet" for n in ("stations", "aqs_hourly", "aqs_daily")]),
         ("smoke", smoke_join(f"{PROCESSED}/stations.parquet", PROCESSED),
          [f"{PROCESSED}/smoke_exposure.parquet", f"{PROCESSED}/smoke_exposure_hourly.parquet"]),
+    ]
+    sensor_smoke = f"{PROCESSED}/purpleair_smoke"
+    sensors = [
+        ("purpleair", [str(REPO / "purpleair_pipeline.py")],
+         [f"{PROCESSED}/purpleair_{n}.parquet" for n in ("stations", "daily")]),
+        ("purpleair_smoke",
+         smoke_join(f"{PROCESSED}/purpleair_stations.parquet", sensor_smoke),
+         [f"{sensor_smoke}/smoke_exposure.parquet"]),
+    ] if purpleair else []
+    # The shared tables come before the analyses, which read only those.
+    shared = [
+        ("integrate", [str(REPO / "integrate.py"), "--processed", PROCESSED],
+         [f"{PROCESSED}/integrated_hourly.parquet", f"{PROCESSED}/integrated_daily.parquet"]),
+        ("validate", [str(REPO / "validate_alignment.py"), "--processed", PROCESSED,
+                      "--out", "output/validation"],
+         ["output/validation/alignment_report.md"]),
+    ]
+    tasks = [
         ("task1", ["-m", "task1.run", "--processed", PROCESSED, "--out", "output/task1"],
          ["output/task1/summary_daily.csv"]),
         ("map", ["-m", "task1.demo_map", "--processed", PROCESSED, "--hms-data", "data",
                  "--out", "output/task1/demo_map.html"],
          ["output/task1/demo_map.html"]),
     ]
-
-    finish = [
-        ("integrate", [str(REPO / "integrate.py"), "--processed", PROCESSED],
-         [f"{PROCESSED}/integrated_hourly.parquet", f"{PROCESSED}/integrated_daily.parquet"]),
-        ("validate", [str(REPO / "validate_alignment.py"), "--processed", PROCESSED,
-                      "--out", "output/validation"],
-         ["output/validation/alignment_report.md"]),
-        # Task 2 trains on every day, so it gets its own all-days smoke join; the
-        # shared one above covers only the Task 1 windows.
+    if purpleair:
+        # Kept apart from output/task1 because it holds PurpleAir data.
+        tasks.append(("sensors", ["-m", "task1.sensors", "--processed", PROCESSED,
+                                  "--hms-data", "data", "--out", "output/purpleair"],
+                      ["output/purpleair/coverage.csv",
+                       "output/purpleair/demo_map_with_purpleair.html"]))
+    # Task 2 trains on every day, so it gets its own all-days smoke join; the
+    # shared one above covers only the Task 1 windows.
+    task2 = [
         ("task2_smoke", smoke_join(f"{PROCESSED}/stations.parquet", TASK2_SMOKE,
                                    [TASK2_WINDOW]),
          [f"{TASK2_SMOKE}/smoke_exposure.parquet"]),
@@ -65,21 +83,7 @@ def steps(hms_windows, purpleair=False):
                    "--out", "output/task2"],
          ["output/task2/metrics.csv"]),
     ]
-
-    if not purpleair:
-        return core + finish
-    sensor_smoke = f"{PROCESSED}/purpleair_smoke"
-    return core + [
-        ("purpleair", [str(REPO / "purpleair_pipeline.py")],
-         [f"{PROCESSED}/purpleair_{n}.parquet" for n in ("stations", "daily")]),
-        ("purpleair_smoke",
-         smoke_join(f"{PROCESSED}/purpleair_stations.parquet", sensor_smoke),
-         [f"{sensor_smoke}/smoke_exposure.parquet"]),
-        # Kept apart from output/task1 because it holds PurpleAir data.
-        ("sensors", ["-m", "task1.sensors", "--processed", PROCESSED, "--hms-data", "data",
-                     "--out", "output/purpleair"],
-         ["output/purpleair/coverage.csv", "output/purpleair/demo_map_with_purpleair.html"]),
-    ] + finish
+    return core + sensors + shared + tasks + task2
 
 
 def main(argv=None) -> int:

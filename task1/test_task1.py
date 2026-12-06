@@ -3,7 +3,6 @@ from types import SimpleNamespace
 import geopandas as gpd
 import numpy as np
 import pandas as pd
-import pytest
 import shapely
 
 import run_pipeline
@@ -56,28 +55,29 @@ def test_same_time_by_hour_does_not_mix_hours():
     assert (got["same_time_pairs"], got["same_time_dates"]) == (1, 1)
 
 
-def test_join_daily_keeps_unmatched_days_unknown():
-    aqs = pd.DataFrame({"station_id": ["a", "a"],
-                        "date_local": [pd.Timestamp("2023-06-07").date(),
-                                       pd.Timestamp("2022-01-01").date()],
-                        "pm25_ugm3": [50.0, 5.0]})
-    smoke = pd.DataFrame({"station_id": ["a"], "date": [pd.Timestamp("2023-06-07")],
-                          "density": ["Heavy"], "smoke_main": pd.array([True], "boolean"),
-                          "smoke_incl_light": pd.array([True], "boolean"),
-                          "data_status": ["ok"]})
-    out = data.join_daily(aqs, smoke).sort_values("date")
-    assert list(out["data_status"]) == ["outside_hms_windows", "ok"]
-    assert out["smoke_main"].isna().tolist() == [True, False]
+def test_flags_keep_unknown_and_unassessed_null():
+    status = ["inside_main", "light_only", "outside", "unknown", "not_assessed"]
+    out = data.add_flags(pd.DataFrame({"smoke_status": status}))
+    assert out["smoke_main"].tolist()[:3] == [True, False, False]
+    assert out["smoke_incl_light"].tolist()[:3] == [True, True, False]
+    assert out["smoke_main"].isna().tolist() == [False, False, False, True, True]
+    assert out["smoke_incl_light"].isna().tolist() == [False, False, False, True, True]
 
 
-def test_join_daily_rejects_duplicate_smoke_rows():
-    aqs = pd.DataFrame({"station_id": ["a"], "date_local": [pd.Timestamp("2023-06-07").date()],
-                        "pm25_ugm3": [50.0]})
-    smoke = pd.DataFrame({"station_id": ["a", "a"], "date": [pd.Timestamp("2023-06-07")] * 2,
-                          "density": ["Heavy"] * 2, "smoke_main": [True] * 2,
-                          "smoke_incl_light": [True] * 2, "data_status": ["ok"] * 2})
-    with pytest.raises(pd.errors.MergeError):
-        data.join_daily(aqs, smoke)
+def test_loaders_read_the_integrated_tables_by_source(tmp_path):
+    daily = pd.DataFrame({
+        "station_id": ["a", "a", "s"], "source": ["AQS", "AQS", "PurpleAir"],
+        "date_local": ["2023-06-07", "2022-01-01", "2023-06-07"], "pm25_final": [50.0, 5.0, 40.0],
+        "smoke_status": ["inside_main", "not_assessed", "outside"], "density": ["Heavy", None, "None"]})
+    hourly = pd.DataFrame({
+        "station_id": ["a"], "source": ["AQS"], "date_local": ["2023-06-07"], "pm25_final": [50.0],
+        "time_utc": pd.to_datetime(["2023-06-07 15:00"], utc=True), "smoke_status": ["unknown"]})
+    daily.to_parquet(tmp_path / "integrated_daily.parquet")
+    hourly.to_parquet(tmp_path / "integrated_hourly.parquet")
+    out = data.load_daily(tmp_path).sort_values("date")
+    assert out["pm25_ugm3"].tolist() == [5.0, 50.0] and out["smoke_main"].isna().tolist() == [True, False]
+    assert data.load_sensor_daily(tmp_path)["pm25_ugm3"].tolist() == [40.0]
+    assert data.load_hourly(tmp_path)["smoke_main"].isna().tolist() == [True]
 
 
 def test_coverage_counts_only_sensors_away_from_monitors():
@@ -120,12 +120,13 @@ def test_pipeline_leaves_purpleair_out_without_a_key_or_cache(tmp_path):
     names = [name for name, _, _ in run_pipeline.steps([])]
     assert not any("purpleair" in n or n == "sensors" for n in names)
     with_pa = [n for n, _, _ in run_pipeline.steps([], True)]
-    assert with_pa[4:7] == ["purpleair", "purpleair_smoke", "sensors"]
+    assert with_pa == ["aqs", "smoke", "purpleair", "purpleair_smoke", "integrate", "validate",
+                       "task1", "map", "sensors", "task2_smoke", "task2"]
 
 
 def test_pipeline_stops_on_a_failed_check_and_runs_it_again(tmp_path, monkeypatch):
     names = [n for n, _, _ in run_pipeline.steps([])]
-    assert names == ["aqs", "smoke", "task1", "map", "integrate", "validate",
+    assert names == ["aqs", "smoke", "integrate", "validate", "task1", "map",
                      "task2_smoke", "task2"]
     for name, _, outputs in run_pipeline.steps([]):
         if names.index(name) < names.index("validate"):
