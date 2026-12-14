@@ -216,3 +216,9 @@ report says so and the tables are built from AQS and smoke data only.
   left out. The PurpleAir pipeline reports no sensor within 50 m of an AQS monitor in this sample, so
   the monitor-wins rule has nothing to resolve on the real data and sensor validation uses a 1 km
   neighborhood.
+
+
+
+### Generative AI Use Note
+Generative AI was used to assist with Python troubleshooting, code review, and documentation. All suggestions were reviewed and adjusted to meet project requirements, with final implementation and validation handled by the project team.
+
