@@ -2,7 +2,7 @@
 
 ## Setup
 
-    python -m venv .venv && source .venv/bin/activate    # Windows: .venv\Scripts\activate
+    python -m venv .venv && source .venv\Scripts\activate
     pip install -r requirements.txt
     pytest -q
 
@@ -10,22 +10,28 @@
 
     python hms_smoke.py plot-day --date 2023-06-28
 
-Downloads the HMS zip and the Census state outlines, prints the file profile and
-saves `output/smoke_PA_20230628.png`. Add `--hour 15` (UTC) or
-`--stations monitors.csv --labels`.
+Downloads the HMS zip and the Census state outlines, prints the file profile and saves `output/smoke_PA_20230628.png`. Add `--hour 15` (UTC) or `--stations monitors.csv --labels`.
 
 ## Full run
 
-    python hms_smoke.py download
-    python hms_smoke.py profile                      # output/hms_profile.csv
+    python hms_smoke.py download                     # add --task task2 for 2022-2025
+    python hms_smoke.py profile                      # output/hms_profile.csv, size summary
     python hms_smoke.py join --stations monitors.csv sensors.csv
 
-Date windows are in `WINDOWS` at the top of `hms_smoke.py`. Override with
-`--window june_2023` or `--window name=2024-10-01:2024-10-31`.
+Two tasks are built in:
 
-Station files (CSV or parquet) need an id (`station_id`, `site_id`, `sensor_index`, ...),
-latitude and longitude in degrees. An optional `source` column labels the network;
-otherwise the file name is used. Join other tables on `source` + `station_id`.
+| task | days | covers |
+|---|---|---|
+| `task1` (default) | 155 | June 2023 (62), Aug 2025 (63), April 2024 as the quiet comparison (30) |
+| `task2` | 1,461 | every day 2022 to 2025, about 31 MB of zips |
+
+    python hms_smoke.py profile --task task2
+    python hms_smoke.py join --task task2 --no-hourly --stations monitors.csv
+
+Use `--no-hourly` for Task 2 unless you need hours, it skips the large hourly table.
+Custom ranges: `--window y2023` or `--window name=2024-10-01:2024-10-31`.
+
+Station files (CSV or parquet) need an id, latitude and longitude in degrees. An optional `source` column labels the network; otherwise the file name is used. Join other tables on `source` + `station_id`.
 
 ## Outputs
 
@@ -45,24 +51,20 @@ otherwise the file name is used. Join other tables on `source` + `station_id`.
 | `near_main_edge`, `near_any_edge` | within 5 km of that outline (`--edge-km`) |
 | `untimed_polygon` | a covering polygon had unreadable or reversed times |
 
-## Rules and limits (check these with the team)
+## Rules and limits
 
-- A null is never "no smoke". Filter on `smoke_main.notna()` before comparing groups.
-- HMS is analyst-drawn from daytime imagery. Hours with no polygon anywhere are null.
-  An hourly `None` means other plumes were drawn that hour, not that the station was
-  confirmed clear.
+- A null doesn't mean "no smoke". Filter on `smoke_main.notna()` before comparing groups.
+- HMS is analyst-drawn from daytime imagery. Hours with no polygon anywhere are null. An hourly `None` means other plumes were drawn that hour, not that the station was confirmed clear.
 - HMS describes smoke seen in the atmospheric column, not necessarily at ground level.
-- `date` is the HMS file date; `hour_utc` is UTC. Convert monitor and sensor timestamps
-  before joining (daily monitor values usually use local standard time).
-- Daily density is the highest at any time that day, even if only for part of it.
-  Use the hour counts to apply a minimum-duration rule.
+- `date` is the HMS file date; `hour_utc` is UTC. Convert monitor and sensor timestamps before joining (daily monitor values usually use local standard time).
+- Daily density is the highest at any time that day, even if only for part of it. Use the hour counts to apply a minimum-duration rule.
 - A station on a polygon edge counts as inside.
 - A polygon applies to every clock hour its Start-End window touches.
 - Containment and distance use EPSG:5070.
-- The 5 km edge threshold and the April 2024 comparison window are placeholders.
-  Check `pa_polygons_main` in the profile before using the comparison window.
+- HMS shows where smoke was in the air column, not whether it reached the ground, and many hours have no polygon at all (daytime imagery only), so those hours are null, not clear.
+- The 5 km edge threshold is a placeholder. April 2024 is meant to be quiet; confirm with pa_polygons_main` in the profile (days with Medium/Heavy over Pennsylvania, by window).
 
-## Plotting helper (roles 4 and 5)
+## Potential plotting helper
 
     from hms_smoke import load_stations, plot_day
     st = load_stations(["monitors.csv"])
