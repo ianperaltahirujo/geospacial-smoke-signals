@@ -1,13 +1,9 @@
-"""Attribute cleaning and exposure aggregation for NOAA HMS smoke polygons.
-
-Pure pandas (no geopandas) so the classification rules can be tested on their own.
-"""
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-# 0 is reserved for "a polygon is there but its density is unreadable".
+# 0 is reserved for "a polygon is there but its density is unreadable"
 DENSITY_RANK = {"Unknown": 0, "Light": 1, "Medium": 2, "Heavy": 3}
 RANK_NAME = {v: k for k, v in DENSITY_RANK.items()}
 MAIN_MIN_RANK = DENSITY_RANK["Medium"]
@@ -15,7 +11,6 @@ LIGHT_MIN_RANK = DENSITY_RANK["Light"]
 
 _DENSITY_ALIASES = {
     "light": "Light", "medium": "Medium", "heavy": "Heavy",
-    # Older files coded density as numbers (NOAA pages list the top code as 21 or 27).
     "5": "Light", "16": "Medium", "21": "Heavy", "27": "Heavy",
 }
 
@@ -33,7 +28,7 @@ def parse_hms_time(values: pd.Series) -> pd.Series:
     parts = text.str.extract(r"^(\d{7})\s+(\d{1,4})$")
     joined = parts[0] + " " + parts[1].str.zfill(4)
     parsed = pd.to_datetime(joined, format="%Y%j %H%M", utc=True, errors="coerce")
-    # Reject day 366 in a non-leap year, which some parsers roll into the next year.
+    # reject day 366 in a non-leap year, which some parsers roll into the next year
     same_year = parsed.dt.year.astype("Int64").astype("string") == parts[0].str[:4]
     return parsed.where(same_year.fillna(False).astype(bool)).astype("datetime64[ns, UTC]")
 
@@ -48,7 +43,6 @@ def clean_attributes(raw: pd.DataFrame, file_date) -> pd.DataFrame:
     df["satellite"] = df["Satellite"].astype("string").str.strip()
     df["start_utc"] = parse_hms_time(df["Start"])
     df["end_utc"] = parse_hms_time(df["End"])
-    # End before Start is treated as bad data rather than silently repaired.
     df["time_ok"] = (
         df["start_utc"].notna() & df["end_utc"].notna() & (df["end_utc"] >= df["start_utc"])
     )
@@ -112,7 +106,6 @@ def _classify(df: pd.DataFrame, file_ok: pd.Series) -> pd.DataFrame:
 
     for col, threshold in (("smoke_main", MAIN_MIN_RANK), ("smoke_incl_light", LIGHT_MIN_RANK)):
         flag = pd.Series(rank >= threshold, index=df.index, dtype="boolean")
-        # An unreadable density could be above the threshold, so don't call it False.
         flag[unknown & (rank < threshold)] = pd.NA
         flag[~known] = pd.NA
         df[col] = flag

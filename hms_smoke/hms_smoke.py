@@ -1,16 +1,3 @@
-#!/usr/bin/env python3
-"""NOAA HMS smoke polygons: download, profile, spatial join and plotting.
-
-Command line:
-    python hms_smoke.py plot-day --date 2023-06-28
-    python hms_smoke.py download
-    python hms_smoke.py profile
-    python hms_smoke.py join --stations monitors.csv sensors.csv
-
-From Python (plotting helper):
-    from hms_smoke import load_stations, plot_day
-    fig, ax = plot_day("2023-06-28", stations=load_stations(["monitors.csv"]))
-"""
 from __future__ import annotations
 
 import argparse
@@ -31,13 +18,17 @@ HMS_URL = ("https://satepsanone.nesdis.noaa.gov/pub/FIRE/web/HMS/Smoke_Polygons/
            "Shapefile/{d:%Y}/{d:%m}/hms_smoke{d:%Y%m%d}.zip")
 STATES_URL = "https://www2.census.gov/geo/tiger/GENZ2023/shp/cb_2023_us_state_500k.zip"
 
-# Inclusive date ranges. Edit here or override with --window NAME=START:END.
-# "comparison" is only a candidate: check the profile output before relying on it.
-WINDOWS = {
-    "june_2023": ("2023-05-15", "2023-07-15"),
-    "aug_2025": ("2025-07-15", "2025-09-15"),
-    "comparison": ("2024-04-01", "2024-04-30"),
+# Inclusive date ranges， either edit here or override with --window NAME=START:END.
+
+TASKS = {
+    "task1": {
+        "june_2023": ("2023-05-15", "2023-07-15"),
+        "aug_2025": ("2025-07-15", "2025-09-15"),
+        "comparison": ("2024-04-01", "2024-04-30"),
+    },
+    "task2": {f"y{year}": (f"{year}-01-01", f"{year}-12-31") for year in range(2022, 2026)},
 }
+WINDOWS = {name: span for task in TASKS.values() for name, span in task.items()}
 
 SOURCE_CRS = "EPSG:4326"
 WORK_CRS = "EPSG:5070"  # CONUS Albers, metres
@@ -46,7 +37,7 @@ MAX_SEGMENT_DEG = 0.1  # densify long edges so reprojection keeps their shape
 COLORS = {"Unknown": "#9e9e9e", "Light": "#fdd49e", "Medium": "#ef6548", "Heavy": "#7f0000"}
 
 
-# ---------------------------------------------------------------- download
+# download
 
 def _fetch(url: str, dest: Path, retries: int = 3) -> tuple[str, str]:
     """Download a zip atomically. Returns (status, detail)."""
@@ -92,7 +83,7 @@ def download_days(days, data_dir="data", offline=False, force=False) -> dict:
     return result
 
 
-# ---------------------------------------------------------------- load and clean
+# load and clean
 
 def _polygonal(geom):
     """Repair a geometry and keep only its polygon parts."""
@@ -178,12 +169,12 @@ def load_days(days, data_dir="data", offline=False):
             try:
                 df, info = read_day(zip_path(data_dir, day), day)
                 state = "ok" if len(df) else "no_polygons"
-                # Features that exist but could not be used are not "no smoke".
+                # Features that exist but could not be used are not "no smoke"
                 if info["n_features_raw"] and not len(df):
                     state, detail = "read_error", "all geometries unusable"
                 if len(df):
                     frames.append(df)
-            except Exception as exc:  # one corrupt file must not stop the run
+            except Exception as exc:  # one corrupt file doesn't stop the run
                 state, detail = "read_error", str(exc)
                 print(f"  {day:%Y-%m-%d}: read_error {exc}", file=sys.stderr)
         status[day] = state
@@ -217,7 +208,7 @@ def _region(states: gpd.GeoDataFrame, code: str) -> gpd.GeoDataFrame:
     return region
 
 
-# ---------------------------------------------------------------- stations
+# stations
 
 _ALIASES = {
     "station_id": ("station_id", "site_id", "aqs_site_id", "sensor_index", "sensor_id", "id"),
@@ -278,7 +269,7 @@ def station_points(stations: pd.DataFrame) -> gpd.GeoDataFrame:
     return gpd.GeoDataFrame(stations.copy(), geometry=geometry, crs=SOURCE_CRS).to_crs(WORK_CRS)
 
 
-# ---------------------------------------------------------------- spatial join
+# spatial join
 
 def spatial_pairs(points: gpd.GeoDataFrame, polys: gpd.GeoDataFrame) -> pd.DataFrame:
     """(station_key, poly_id) for every station inside or on the edge of a polygon."""
@@ -338,14 +329,18 @@ def _attach_edges(table, edges, time_col) -> pd.DataFrame:
 
 
 def join_exposure(stations: pd.DataFrame, windows: dict, data_dir="data",
-                  offline=False, edge_km=EDGE_KM):
-    """Build the daily and hourly exposure tables. Returns (daily, hourly, profile)."""
+                  offline=False, edge_km=EDGE_KM, hourly=True):
+    """Build the daily and hourly exposure tables. Returns (daily, hourly, profile).
+
+    hourly=False skips the hourly table (returned as None); worth doing for Task 2,
+    where four years of hours is large and most hours have no polygon anyway.
+    """
     window_of = {}
     for name, (start, end) in windows.items():
         for day in pd.date_range(start, end, freq="D"):
             window_of.setdefault(day, name)
     days = sorted(window_of)
-    # Pad each side: a polygon in a neighbouring file can cover hours of a window day.
+    # a polygon in a neighbouring file can cover hours of a window day.
     one = pd.Timedelta(days=1)
     padded = sorted({d + k * one for d in days for k in (-1, 0, 1)})
 
@@ -354,29 +349,30 @@ def join_exposure(stations: pd.DataFrame, windows: dict, data_dir="data",
     pairs = spatial_pairs(points, polys)
 
     daily = core.build_daily(stations, days, status, pairs, polys)
-    hourly = core.build_hourly(stations, days, status, pairs, polys)
 
     in_window = polys[polys["date"].isin(days)]
     daily = _attach_edges(
         daily, _edge_table(points, in_window.groupby("date"), "date", edge_km), "date")
 
+    daily.insert(0, "window", daily["date"].map(window_of))
+    profile["window"] = profile["date"].map(window_of).fillna("padding")
+    order = ["window", "source", "station_id"]
+    daily = daily.drop(columns="station_key").sort_values(order + ["date"]).reset_index(drop=True)
+    if not hourly:
+        return daily, None, profile
+
+    hourly = core.build_hourly(stations, days, status, pairs, polys)
     hours = core.polygon_hours(polys)
     hours = hours[hours["hour_utc"].isin(hourly["hour_utc"])]
     active = polys[["poly_id", "density_rank", "geometry"]].merge(hours, on="poly_id")
     hourly = _attach_edges(
         hourly, _edge_table(points, active.groupby("hour_utc"), "hour_utc", edge_km), "hour_utc")
-
-    daily.insert(0, "window", daily["date"].map(window_of))
     hourly.insert(0, "window", hourly["date_utc"].map(window_of))
-    profile["window"] = profile["date"].map(window_of).fillna("padding")
-
-    order = ["window", "source", "station_id"]
-    daily = daily.drop(columns="station_key").sort_values(order + ["date"])
     hourly = hourly.drop(columns="station_key").sort_values(order + ["hour_utc"])
-    return daily.reset_index(drop=True), hourly.reset_index(drop=True), profile
+    return daily, hourly.reset_index(drop=True), profile
 
 
-# ---------------------------------------------------------------- plotting
+# plotting
 
 def plot_day(date, data_dir="data", stations=None, hour_utc=None, region="PA",
              densities=("Light", "Medium", "Heavy", "Unknown"), ax=None,
@@ -457,11 +453,11 @@ def plot_day(date, data_dir="data", stations=None, hour_utc=None, region="PA",
     return fig, ax
 
 
-# ---------------------------------------------------------------- command line
+# command line interactions
 
 def _windows(args) -> dict:
     if not args.window:
-        return WINDOWS
+        return TASKS[args.task]
     chosen = {}
     for item in args.window:
         if "=" in item:
@@ -500,8 +496,12 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("download", "profile", "join"):
         p = sub.add_parser(name, parents=[common])
-        p.add_argument("--window", action="append")
+        p.add_argument("--task", choices=list(TASKS), default="task1",
+                       help="task1: 155 days (default); task2: every day 2022-2025")
+        p.add_argument("--window", action="append",
+                       help="NAME, or NAME=YYYY-MM-DD:YYYY-MM-DD; replaces --task")
         if name == "join":
+            p.add_argument("--no-hourly", action="store_true", help="skip the hourly table")
             p.add_argument("--stations", nargs="+", required=True)
             p.add_argument("--edge-km", type=float, default=EDGE_KM)
             p.add_argument("--allow-gaps", action="store_true",
@@ -540,22 +540,38 @@ def main(argv=None) -> int:
         return 1 if _report_gaps(summary) else 0
 
     if args.command == "profile":
-        polys, _, profile = load_days(_window_days(windows), args.data_dir, offline=args.offline)
-        window_of = {d: n for n, (s, e) in windows.items() for d in pd.date_range(s, e)}
-        profile.insert(1, "window", profile["date"].map(window_of))
         try:
             focus = _region(load_boundary(args.data_dir, args.boundary, args.offline), "PA")
-            shape = shapely.union_all(focus.geometry.values)
-            over = polys[polys.intersects(shape)]
-            for col, subset in (("pa_polygons_any", over),
-                                ("pa_polygons_main",
-                                 over[over["density_rank"] >= core.MAIN_MIN_RANK])):
-                counts = profile["date"].map(subset.groupby("date").size()).fillna(0)
-                usable = profile["status"].isin(["ok", "no_polygons"])
-                profile[col] = counts.astype("Int64").where(usable)
+            shape = shapely.union_all(np.asarray(focus.geometry.values))
         except RuntimeError as exc:
+            shape = None
             print(f"warning: skipped Pennsylvania counts: {exc}", file=sys.stderr)
+        parts = []
+        for name, (start, end) in windows.items():
+            polys, _, prof = load_days(list(pd.date_range(start, end)), args.data_dir,
+                                       offline=args.offline)
+            prof.insert(1, "window", name)
+            if shape is not None:
+                over = polys[polys.intersects(shape)]
+                usable = prof["status"].isin(["ok", "no_polygons"])
+                for col, subset in (("pa_polygons_any", over),
+                                    ("pa_polygons_main",
+                                     over[over["density_rank"] >= core.MAIN_MIN_RANK])):
+                    counts = prof["date"].map(subset.groupby("date").size()).fillna(0)
+                    prof[col] = counts.astype("Int64").where(usable)
+            parts.append(prof)
+            del polys
+        profile = pd.concat(parts, ignore_index=True)
         out.mkdir(parents=True, exist_ok=True)
+        if "zip_bytes" in profile:
+            size = profile["zip_bytes"].sum() / 1e6
+            print(f"{len(profile)} days, {size:.1f} MB of zips, "
+                  f"{int(profile['n_polygons'].fillna(0).sum())} polygons")
+            print(f"largest day: {profile['zip_bytes'].max() / 1e6:.2f} MB")
+        if {"n_light", "n_medium", "n_heavy"} <= set(profile.columns):
+            print("polygons by class: " + ", ".join(
+                f"{c} {int(profile['n_' + c.lower()].fillna(0).sum())}"
+                for c in ("Light", "Medium", "Heavy")))
         profile.to_csv(out / "hms_profile.csv", index=False)
         failures = _report_gaps(profile)
         if "pa_polygons_main" in profile:
@@ -570,16 +586,19 @@ def main(argv=None) -> int:
     stations = load_stations(args.stations)
     print(f"{len(stations)} stations")
     daily, hourly, profile = join_exposure(
-        stations, windows, args.data_dir, offline=args.offline, edge_km=args.edge_km)
+        stations, windows, args.data_dir, offline=args.offline, edge_km=args.edge_km,
+        hourly=not args.no_hourly)
     if _report_gaps(profile) and not args.allow_gaps:
         print("not writing output: fix the failures above or pass --allow-gaps", file=sys.stderr)
         return 1
     out.mkdir(parents=True, exist_ok=True)
     daily.to_parquet(out / "smoke_exposure.parquet", index=False)
-    hourly.to_parquet(out / "smoke_exposure_hourly.parquet", index=False)
+    if hourly is not None:
+        hourly.to_parquet(out / "smoke_exposure_hourly.parquet", index=False)
     profile.to_csv(out / "hms_profile.csv", index=False)
     print(daily.groupby(["window", "density"], dropna=False).size().to_string())
-    print(f"saved {len(daily)} daily and {len(hourly)} hourly rows to {out}/")
+    print(f"saved {len(daily)} daily and {0 if hourly is None else len(hourly)} hourly rows "
+          f"to {out}/")
     return 0
 
 
